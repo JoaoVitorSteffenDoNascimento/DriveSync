@@ -364,14 +364,25 @@ def _download_cover_art_sync(title: str) -> Path | None:
         with urllib.request.urlopen(req, timeout=8) as r:
             payload = json.loads(r.read().decode("utf-8", errors="replace"))
         items = payload.get("items") or []
-        if items:
-            appid = items[0].get("id")
+        # Ignora soundtracks/OST/artbooks/DLCs para sempre pegar a capa real do jogo
+        picked = next(
+            (
+                it for it in items
+                if not any(
+                    bad in str(it.get("name") or "").lower()
+                    for bad in ("soundtrack", " ost", "artbook", "demo", "dlc", "season pass")
+                )
+            ),
+            items[0] if items else None,
+        )
+        if picked:
+            appid = picked.get("id")
             urls = []
             if appid:
                 urls.append(f"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{appid}/library_600x900.jpg")
                 urls.append(f"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{appid}/header.jpg")
-            if items[0].get("tiny_image"):
-                urls.append(str(items[0]["tiny_image"]))
+            if picked.get("tiny_image"):
+                urls.append(str(picked["tiny_image"]))
             for u in urls:
                 try:
                     r2 = urllib.request.urlopen(urllib.request.Request(u, headers=ua), timeout=8)
