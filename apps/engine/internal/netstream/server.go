@@ -1353,8 +1353,10 @@ func (s *Server) handleShare(w http.ResponseWriter, r *http.Request) {
 
 func classifyStreamCategory(ext string) string {
 	switch strings.ToLower(ext) {
-	case ".iso", ".chd", ".cso", ".bin", ".cue", ".rvz", ".wbfs", ".gcm", ".gcz", ".nsp", ".xci", ".pbp", ".img", ".rom",
-		".gba", ".gbc", ".gb", ".nds", ".sfc", ".smc", ".nes", ".n64", ".z64", ".md", ".sms":
+	case ".iso", ".chd", ".cso", ".bin", ".cue", ".rvz", ".wbfs", ".gcm", ".gcz", ".dol",
+		".nsp", ".xci", ".nro", ".3ds", ".cci", ".cxi", ".3dsx", ".cia",
+		".pbp", ".pkg", ".self", ".elf", ".img", ".rom", ".wad", ".ipk3",
+		".gba", ".gbc", ".gb", ".nds", ".dsi", ".sfc", ".smc", ".nes", ".n64", ".z64", ".v64", ".md", ".gen", ".sms":
 		return "game_iso"
 	case ".mkv", ".mp4", ".webm", ".avi", ".mov", ".m4v", ".ts", ".wmv":
 		return "video"
@@ -1379,8 +1381,8 @@ func (s *Server) ListStreamFiles(filterFolderID, filterCategory string) ([]confi
 		lanBase = st.LANURLs[0]
 	}
 	emus := DetectEmulators(st.BaseURL, st.WebDAVURL)
-	pickRecEmu := func(ext string) string {
-		if best, err := SelectBestEmulator(ext, emus); err == nil {
+	pickRecEmu := func(relPath, ext string) string {
+		if best, err := SelectBestEmulatorForPath(relPath, ext, emus); err == nil {
 			return best.Name
 		}
 		return ""
@@ -1445,8 +1447,8 @@ func (s *Server) ListStreamFiles(filterFolderID, filterCategory string) ([]confi
 				RelativePath:        relSlash,
 				Extension:           ext,
 				Category:            cat,
-				PlatformLabel:       PlatformLabelForExt(ext),
-				RecommendedEmulator: pickRecEmu(ext),
+				PlatformLabel:       PlatformLabelForPath(relSlash, ext),
+				RecommendedEmulator: pickRecEmu(relSlash, ext),
 				SizeBytes:           info.Size(),
 				LocalAvailable:      true,
 				CloudAvailable:      cloudAvail,
@@ -1483,8 +1485,8 @@ func (s *Server) ListStreamFiles(filterFolderID, filterCategory string) ([]confi
 				RelativePath:        relSlash,
 				Extension:           ext,
 				Category:            cat,
-				PlatformLabel:       PlatformLabelForExt(ext),
-				RecommendedEmulator: pickRecEmu(ext),
+				PlatformLabel:       PlatformLabelForPath(relSlash, ext),
+				RecommendedEmulator: pickRecEmu(relSlash, ext),
 				SizeBytes:           rec.LocalSize,
 				LocalAvailable:      false,
 				CloudAvailable:      true,

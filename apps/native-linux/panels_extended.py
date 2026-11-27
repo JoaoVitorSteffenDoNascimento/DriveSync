@@ -312,6 +312,11 @@ def _render_streaming_classic_subtab(win: Any, box: Gtk.Box) -> Callable[[], Non
     ft_lbl.get_style_context().add_class("card-title")
     fhead.pack_start(ft_lbl, True, True, 0)
 
+    search_entry = Gtk.Entry()
+    search_entry.set_placeholder_text("Buscar jogo ou console...")
+    search_entry.set_width_chars(22)
+    fhead.pack_start(search_entry, False, False, 0)
+
     folder_combo = Gtk.ComboBoxText()
     folder_combo.append("", "Todas as pastas")
     for f in (win.snapshot.get("folders") or []):
@@ -338,6 +343,8 @@ def _render_streaming_classic_subtab(win: Any, box: Gtk.Box) -> Callable[[], Non
         )
         cat_buttons[cat_key] = b
         filter_row.pack_start(b, False, False, 0)
+    cloud_all_holder = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    filter_row.pack_end(cloud_all_holder, False, False, 0)
     files_card.pack_start(filter_row, False, False, 0)
 
     files_list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -571,13 +578,80 @@ def _render_streaming_classic_subtab(win: Any, box: Gtk.Box) -> Callable[[], Non
             lambda err: win._show_notice(err, is_error=True),
         )
 
-    def _render_files(items: list[dict[str, Any]]) -> None:
+    def _do_make_all_cloud_only(candidates: list[dict[str, Any]]) -> None:
+        if not candidates:
+            return
+        total_sz = sum(int(it.get("sizeBytes") or 0) for it in candidates)
+        if not _confirm_action(
+            win,
+            f"Deixar {len(candidates)} jogo(s) 100% na nuvem?",
+            f"As cópias locais ({format_bytes(total_sz)}) serão removidas para liberar espaço no PC, mantendo tudo seguro no Google Drive pronto para jogar em 1 clique.",
+        ):
+            return
+
+        def _worker() -> dict[str, Any]:
+            ok_count = 0
+            freed = 0
+            for it in candidates:
+                res = win.client.set_stream_file_cloud_only(
+                    str(it.get("folderId") or ""),
+                    str(it.get("relativePath") or ""),
+                )
+                ok_count += 1
+                freed += int(res.get("freedBytes") or 0)
+            return {"count": ok_count, "freed": freed}
+
+        win._run_bg(
+            _worker,
+            lambda r: (
+                win._show_notice(
+                    f"{r['count']} item(ns) agora estão 100% na nuvem ({format_bytes(r['freed'])} liberados no PC)."
+                ),
+                _load_files(),
+            ),
+            lambda err: win._show_notice(err, is_error=True),
+        )
+
+    loaded_items_ref: list[list[dict[str, Any]]] = [[]]
+
+    def _render_files(items: list[dict[str, Any]], store_raw: bool = True) -> None:
+        if store_raw:
+            loaded_items_ref[0] = items
         if not files_list_box.get_parent():
             return
+        _clear_box(cloud_all_holder)
+        both_items = [
+            it for it in items
+            if bool(it.get("localAvailable")) and bool(it.get("cloudAvailable"))
+        ]
+        if len(both_items) >= 2:
+            b_all_cloud = make_icon_button(
+                f"Todos 100% Nuvem ({len(both_items)})",
+                "cloud",
+                win._icon_text,
+                13,
+                "btn",
+            )
+            b_all_cloud.set_tooltip_text(
+                "Remove as cópias locais de todos os itens já sincronizados e deixa tudo rodando 100% da nuvem"
+            )
+            b_all_cloud.connect("clicked", lambda _w, c=both_items: _do_make_all_cloud_only(c))
+            cloud_all_holder.pack_start(b_all_cloud, False, False, 0)
+            cloud_all_holder.show_all()
+        q = search_entry.get_text().strip().lower()
+        filtered = items
+        if q:
+            filtered = [
+                it for it in items
+                if q in str(it.get("name") or "").lower()
+                or q in str(it.get("platformLabel") or "").lower()
+                or q in str(it.get("folderName") or "").lower()
+                or q in str(it.get("recommendedEmulator") or "").lower()
+            ]
         _clear_box(files_list_box)
-        if not items:
+        if not filtered:
             empty = Gtk.Label(
-                label="Nenhum jogo encontrado neste filtro. Adicione jogos na sua pasta sincronizada ou mude o filtro acima.",
+                label="Nenhum jogo encontrado neste filtro. Adicione jogos na sua pasta sincronizada ou limpe a busca acima.",
                 xalign=0,
             )
             empty.get_style_context().add_class("muted")
@@ -586,7 +660,7 @@ def _render_streaming_classic_subtab(win: Any, box: Gtk.Box) -> Callable[[], Non
             files_list_box.show_all()
             return
 
-        for item in items[:120]:
+        for item in filtered[:120]:
             row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
             row.get_style_context().add_class("list-row")
 
@@ -800,6 +874,7 @@ def _render_streaming_classic_subtab(win: Any, box: Gtk.Box) -> Callable[[], Non
     for ck, btn in cat_buttons.items():
         btn.connect("clicked", lambda _w, k=ck: _set_cat(k))
 
+    search_entry.connect("changed", lambda _e: _render_files(loaded_items_ref[0], store_raw=False))
     folder_combo.connect(
         "changed",
         lambda cb: (setattr(win, "_stream_folder_filter", cb.get_active_id() or ""), _load_files()),

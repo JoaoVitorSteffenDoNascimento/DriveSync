@@ -26,37 +26,73 @@ var knownEmulators = []emulatorSpec{
 	{
 		ID:         "pcsx2",
 		Name:       "PCSX2 (PlayStation 2)",
-		Binaries:   []string{"pcsx2-qt", "pcsx2"},
+		Binaries:   []string{"pcsx2-qt", "pcsx2", "PCSX2"},
 		Category:   "emulator",
-		Extensions: []string{".iso", ".chd", ".cso", ".gz", ".bin"},
-		Guide:      "Monte a pasta via WebDAV/rclone mount (ou aponte o caminho local) e abra o .iso/.chd no PCSX2. Ative o Prefetch de cabeçalho de 2 MiB para boot imediato.",
+		Extensions: []string{".iso", ".chd", ".cso", ".gz", ".bin", ".elf"},
+		Guide:      "Emulador open-source de PlayStation 2. Coloque seus backups/homebrews em Biblioteca/PS2/ e clique em Jogar (inclusive 100% na nuvem).",
+		BuildArgs:  func(target string) []string { return []string{target} },
+	},
+	{
+		ID:         "rpcs3",
+		Name:       "RPCS3 (PlayStation 3)",
+		Binaries:   []string{"rpcs3", "RPCS3"},
+		Category:   "emulator",
+		Extensions: []string{".pkg", ".self", ".edat", ".bin"},
+		Guide:      "Emulador open-source de PlayStation 3. Coloque backups próprios ou homebrews em Biblioteca/PS3/.",
 		BuildArgs:  func(target string) []string { return []string{target} },
 	},
 	{
 		ID:         "duckstation",
 		Name:       "DuckStation (PlayStation 1)",
-		Binaries:   []string{"duckstation-qt", "duckstation"},
+		Binaries:   []string{"duckstation-qt", "duckstation", "DuckStation"},
 		Category:   "emulator",
-		Extensions: []string{".chd", ".cue", ".bin", ".iso", ".pbp"},
-		Guide:      "Compatível com ISOs/CHDs montados via WebDAV ou pastas locais sincronizadas.",
+		Extensions: []string{".chd", ".cue", ".bin", ".iso", ".pbp", ".ps-exe"},
+		Guide:      "Emulador open-source leve de PlayStation 1. Coloque arquivos em Biblioteca/PS1/ e abra em 1 clique.",
 		BuildArgs:  func(target string) []string { return []string{target} },
 	},
 	{
 		ID:         "dolphin",
 		Name:       "Dolphin (GameCube / Wii)",
-		Binaries:   []string{"dolphin-emu", "dolphin"},
+		Binaries:   []string{"dolphin-emu", "dolphin-emu-qt", "Dolphin"},
 		Category:   "emulator",
-		Extensions: []string{".iso", ".rvz", ".wbfs", ".gcm", ".gcz"},
-		Guide:      "Execute direto com -e <arquivo.iso|rvz> a partir do ponto de montagem WebDAV/rclone ou pasta local.",
+		Extensions: []string{".rvz", ".wbfs", ".gcm", ".gcz", ".dol", ".iso"},
+		Guide:      "Emulador open-source de GameCube e Wii. Coloque backups ou homebrews .dol/.rvz em Biblioteca/GameCube-Wii/.",
 		BuildArgs:  func(target string) []string { return []string{"-e", target} },
 	},
 	{
 		ID:         "ppsspp",
 		Name:       "PPSSPP (PlayStation Portable)",
-		Binaries:   []string{"PPSSPPSDL", "ppsspp", "PPSSPPQt"},
+		Binaries:   []string{"PPSSPPSDL", "PPSSPPQt", "ppsspp"},
 		Category:   "emulator",
-		Extensions: []string{".iso", ".cso", ".pbp"},
-		Guide:      "Carrega ISOs/CSOs de PSP com seek rápido via HTTP Byte-Range montado em disco virtual.",
+		Extensions: []string{".cso", ".pbp", ".iso"},
+		Guide:      "Emulador open-source de PSP com suporte a streaming por blocos. Coloque arquivos em Biblioteca/PSP/.",
+		BuildArgs:  func(target string) []string { return []string{target} },
+	},
+	{
+		ID:         "azahar",
+		Name:       "Azahar / Citra (Nintendo 3DS)",
+		Binaries:   []string{"azahar", "azahar-qt", "citra-qt", "lime3ds"},
+		Category:   "emulator",
+		Extensions: []string{".3ds", ".cci", ".cxi", ".3dsx", ".cia"},
+		Guide:      "Emulador open-source de Nintendo 3DS. Homebrews .3dsx/.3ds e backups próprios em Biblioteca/3DS/.",
+		BuildArgs:  func(target string) []string { return []string{target} },
+	},
+	{
+		ID:         "ryujinx",
+		Name:       "Ryujinx (Nintendo Switch)",
+		Binaries:   []string{"Ryujinx", "ryujinx", "eden", "citron", "sudachi"},
+		Category:   "emulator",
+		Extensions: []string{".nsp", ".xci", ".nro", ".nca", ".nso"},
+		Guide:      "Emulador open-source de Nintendo Switch (Switch 1 — ainda não há emulador funcional de Switch 2). Homebrews .nro rodam direto sem chaves em Biblioteca/Switch/.",
+		BuildArgs:  func(target string) []string { return []string{target} },
+	},
+	{
+		ID:         "melonds",
+		Name:       "melonDS (Nintendo DS / DSi)",
+		Binaries:   []string{"melonDS", "melonds"},
+		Category:   "emulator",
+		Extensions: []string{".nds", ".dsi"},
+		Guide:      "Emulador open-source preciso de Nintendo DS. Coloque homebrews ou backups em Biblioteca/NDS/.",
 		BuildArgs:  func(target string) []string { return []string{target} },
 	},
 	{
@@ -64,17 +100,26 @@ var knownEmulators = []emulatorSpec{
 		Name:       "mGBA (Game Boy Advance / GB / GBC)",
 		Binaries:   []string{"mgba-qt", "mgba", "mGBA"},
 		Category:   "emulator",
-		Extensions: []string{".gba", ".gbc", ".gb", ".zip", ".7z"},
-		Guide:      "Emulador leve e portátil de Game Boy Advance. Configure a pasta de saves em Ferramentas > Configurações > Caminhos para Saves/<seu-jogador>/.",
+		Extensions: []string{".gba", ".gbc", ".gb"},
+		Guide:      "Emulador leve de GBA/GB/GBC com pasta de saves do jogador ativo configurada automaticamente pelo DriveSync.",
 		BuildArgs:  func(target string) []string { return []string{target} },
+	},
+	{
+		ID:         "gzdoom",
+		Name:       "GZDoom / Freedoom (DOOM Open-Source)",
+		Binaries:   []string{"gzdoom", "uzdoom", "dsda-doom", "prboom-plus", "chocolate-doom"},
+		Category:   "emulator",
+		Extensions: []string{".wad", ".ipk3", ".pk3"},
+		Guide:      "Motor open-source de FPS clássico. Roda Freedoom Phase 1/2 (.wad) e mods livres diretamente de Biblioteca/Doom-WADs/.",
+		BuildArgs:  func(target string) []string { return []string{"-iwad", target} },
 	},
 	{
 		ID:         "retroarch",
 		Name:       "RetroArch (Multi-Console)",
 		Binaries:   []string{"retroarch"},
 		Category:   "emulator",
-		Extensions: []string{".iso", ".chd", ".cue", ".zip", ".7z", ".sfc", ".nes", ".gba", ".n64"},
-		Guide:      "Use o ponto de montagem WebDAV/rclone como diretório de ROMs no RetroArch.",
+		Extensions: []string{".sfc", ".smc", ".nes", ".n64", ".z64", ".v64", ".md", ".gen", ".sms", ".gba", ".nds", ".chd", ".cue", ".iso"},
+		Guide:      "Frontend multi-sistema (SNES, NES, N64, Mega Drive, GBA, NDS, PS1) em Biblioteca/Retro/.",
 		BuildArgs:  func(target string) []string { return []string{target} },
 	},
 	{
@@ -101,7 +146,7 @@ var knownEmulators = []emulatorSpec{
 		Binaries:   []string{"rclone"},
 		Category:   "mount",
 		Extensions: []string{".iso", ".chd", ".mkv", ".mp4"},
-		Guide:      "Monta o servidor HTTP/WebDAV do DriveSync como pasta local com cache VFS otimizado para ISOs de 4 GB.",
+		Guide:      "Monta o servidor HTTP/WebDAV do DriveSync como pasta local com cache VFS otimizado para jogos 100% na nuvem.",
 		BuildArgs:  nil,
 	},
 	{
@@ -115,7 +160,33 @@ var knownEmulators = []emulatorSpec{
 	},
 }
 
-// DetectEmulators inspeciona o PATH do sistema para localizar emuladores, players e ferramentas de montagem.
+// findEmulatorBinary procura o executável no PATH e também em ~/.local/bin e ~/.local/share/drivesync/emulators.
+func findEmulatorBinary(binaries []string) (string, string) {
+	home, _ := os.UserHomeDir()
+	extraDirs := []string{}
+	if home != "" {
+		extraDirs = append(extraDirs,
+			filepath.Join(home, ".local", "bin"),
+			filepath.Join(home, ".local", "share", "drivesync", "emulators"),
+		)
+	}
+	for _, bin := range binaries {
+		if p, err := exec.LookPath(bin); err == nil {
+			return bin, p
+		}
+		for _, dir := range extraDirs {
+			for _, candidateName := range []string{bin, bin + ".AppImage"} {
+				cand := filepath.Join(dir, candidateName)
+				if st, err := os.Stat(cand); err == nil && !st.IsDir() && (runtime.GOOS == "windows" || st.Mode()&0o111 != 0) {
+					return bin, cand
+				}
+			}
+		}
+	}
+	return "", ""
+}
+
+// DetectEmulators inspeciona o PATH e os diretórios locais do usuário para localizar emuladores, players e montadores.
 func DetectEmulators(baseURL, webdavURL string) []config.EmulatorInfo {
 	if baseURL == "" {
 		baseURL = "http://127.0.0.1:47832"
@@ -125,14 +196,7 @@ func DetectEmulators(baseURL, webdavURL string) []config.EmulatorInfo {
 	}
 	out := make([]config.EmulatorInfo, 0, len(knownEmulators))
 	for _, spec := range knownEmulators {
-		var foundBin, foundPath string
-		for _, bin := range spec.Binaries {
-			if p, err := exec.LookPath(bin); err == nil {
-				foundBin = bin
-				foundPath = p
-				break
-			}
-		}
+		foundBin, foundPath := findEmulatorBinary(spec.Binaries)
 		displayBin := foundBin
 		if displayBin == "" && len(spec.Binaries) > 0 {
 			displayBin = spec.Binaries[0]
@@ -157,13 +221,23 @@ func buildSampleCommand(id, bin, baseURL, webdavURL string) string {
 	davScheme := strings.Replace(webdavURL, "http://", "dav://", 1)
 	switch id {
 	case "pcsx2":
-		return fmt.Sprintf(`%s ~/DriveSync-Stream/<pasta>/<jogo>.iso`, bin)
+		return fmt.Sprintf(`%s ~/DriveSync-Stream/<pasta>/PS2/<jogo>.iso`, bin)
+	case "rpcs3":
+		return fmt.Sprintf(`%s ~/DriveSync-Stream/<pasta>/PS3/<jogo>.pkg`, bin)
 	case "dolphin":
-		return fmt.Sprintf(`%s -e ~/DriveSync-Stream/<pasta>/<jogo>.rvz`, bin)
+		return fmt.Sprintf(`%s -e ~/DriveSync-Stream/<pasta>/GameCube-Wii/<jogo>.rvz`, bin)
 	case "ppsspp":
-		return fmt.Sprintf(`%s ~/DriveSync-Stream/<pasta>/<jogo>.iso`, bin)
+		return fmt.Sprintf(`%s ~/DriveSync-Stream/<pasta>/PSP/<jogo>.iso`, bin)
+	case "azahar":
+		return fmt.Sprintf(`%s ~/DriveSync-Stream/<pasta>/3DS/<jogo>.3dsx`, bin)
+	case "ryujinx":
+		return fmt.Sprintf(`%s ~/DriveSync-Stream/<pasta>/Switch/<homebrew>.nro`, bin)
+	case "melonds":
+		return fmt.Sprintf(`%s ~/DriveSync-Stream/<pasta>/NDS/<jogo>.nds`, bin)
 	case "mgba":
-		return fmt.Sprintf(`%s ~/DriveSync-Stream/<pasta>/<jogo>.gba`, bin)
+		return fmt.Sprintf(`%s ~/DriveSync-Stream/<pasta>/GBA/<jogo>.gba`, bin)
+	case "gzdoom":
+		return fmt.Sprintf(`%s -iwad ~/DriveSync-Stream/<pasta>/Doom-WADs/freedoom1.wad`, bin)
 	case "mpv":
 		return fmt.Sprintf(`%s "%s/files/<folderId>/<video>.mkv"`, bin, baseURL)
 	case "vlc":
@@ -208,35 +282,98 @@ func BuildMountCommands(baseURL, webdavURL, lanIP string, port int) map[string]s
 
 // PlatformLabelForExt retorna um rótulo amigável de plataforma/tipo para exibição limpa na biblioteca.
 func PlatformLabelForExt(ext string) string {
-	switch strings.ToLower(strings.TrimSpace(ext)) {
+	return PlatformLabelForPath("", ext)
+}
+
+func folderHintFromPath(relPath string) string {
+	low := "/" + strings.ToLower(filepath.ToSlash(strings.TrimSpace(relPath))) + "/"
+	switch {
+	case strings.Contains(low, "/ps3/"):
+		return "ps3"
+	case strings.Contains(low, "/ps2/"):
+		return "ps2"
+	case strings.Contains(low, "/ps1/"), strings.Contains(low, "/psx/"):
+		return "ps1"
+	case strings.Contains(low, "/psp/"):
+		return "psp"
+	case strings.Contains(low, "/3ds/"):
+		return "3ds"
+	case strings.Contains(low, "/nds/"), strings.Contains(low, "/ds/"):
+		return "nds"
+	case strings.Contains(low, "/switch/"):
+		return "switch"
+	case strings.Contains(low, "/gamecube"), strings.Contains(low, "/wii/"), strings.Contains(low, "/gc/"):
+		return "gamecube"
+	case strings.Contains(low, "/doom"), strings.Contains(low, "/wad"):
+		return "doom"
+	case strings.Contains(low, "/gba/"):
+		return "gba"
+	default:
+		return ""
+	}
+}
+
+// PlatformLabelForPath combina o caminho da pasta (ex.: Biblioteca/PS2/) e a extensão para rotular a plataforma exata.
+func PlatformLabelForPath(relPath, ext string) string {
+	ext = strings.ToLower(strings.TrimSpace(ext))
+	switch folderHintFromPath(relPath) {
+	case "ps3":
+		return "PlayStation 3"
+	case "ps2":
+		return "PlayStation 2"
+	case "ps1":
+		return "PlayStation 1"
+	case "psp":
+		return "PSP"
+	case "3ds":
+		return "Nintendo 3DS"
+	case "nds":
+		return "Nintendo DS"
+	case "switch":
+		return "Nintendo Switch"
+	case "gamecube":
+		return "GameCube / Wii"
+	case "doom":
+		return "DOOM / Freedoom"
+	}
+
+	switch ext {
 	case ".gba":
 		return "Game Boy Advance"
 	case ".gbc":
 		return "Game Boy Color"
 	case ".gb":
 		return "Game Boy"
-	case ".nds":
+	case ".nds", ".dsi":
 		return "Nintendo DS"
+	case ".3ds", ".cci", ".cxi", ".3dsx", ".cia":
+		return "Nintendo 3DS"
+	case ".nsp", ".xci", ".nro", ".nca", ".nso":
+		return "Nintendo Switch"
 	case ".sfc", ".smc":
 		return "Super Nintendo"
 	case ".nes":
 		return "NES"
-	case ".n64", ".z64":
+	case ".n64", ".z64", ".v64":
 		return "Nintendo 64"
-	case ".md":
+	case ".md", ".gen":
 		return "Mega Drive"
 	case ".sms":
 		return "Master System"
-	case ".rvz", ".wbfs", ".gcm", ".gcz":
+	case ".rvz", ".wbfs", ".gcm", ".gcz", ".dol":
 		return "GameCube / Wii"
+	case ".pkg", ".self", ".edat":
+		return "PlayStation 3"
+	case ".elf":
+		return "PlayStation 2"
 	case ".pbp", ".cso":
 		return "PSP / PS1"
 	case ".chd", ".cue", ".bin":
 		return "PlayStation / Disco"
 	case ".iso":
 		return "ISO / Console"
-	case ".nsp", ".xci":
-		return "Nintendo Switch"
+	case ".wad", ".ipk3", ".pk3":
+		return "DOOM / Freedoom"
 	case ".mkv", ".mp4", ".webm", ".avi", ".mov", ".m4v", ".ts", ".wmv":
 		return "Vídeo"
 	case ".mp3", ".flac", ".ogg", ".wav", ".aac", ".m4a", ".opus":
@@ -248,23 +385,64 @@ func PlatformLabelForExt(ext string) string {
 
 // SelectBestEmulator escolhe automaticamente o melhor emulador/player instalado para a extensão do arquivo.
 func SelectBestEmulator(ext string, emulators []config.EmulatorInfo) (config.EmulatorInfo, error) {
+	return SelectBestEmulatorForPath("", ext, emulators)
+}
+
+// SelectBestEmulatorForPath considera também a pasta de origem (ex.: PS2, PS3, 3DS, Switch, GameCube-Wii, Doom-WADs).
+func SelectBestEmulatorForPath(relPath, ext string, emulators []config.EmulatorInfo) (config.EmulatorInfo, error) {
 	ext = strings.ToLower(strings.TrimSpace(ext))
 	preferredOrder := []string{}
+
+	switch folderHintFromPath(relPath) {
+	case "ps3":
+		preferredOrder = append(preferredOrder, "rpcs3")
+	case "ps2":
+		preferredOrder = append(preferredOrder, "pcsx2")
+	case "ps1":
+		preferredOrder = append(preferredOrder, "duckstation", "retroarch")
+	case "psp":
+		preferredOrder = append(preferredOrder, "ppsspp")
+	case "gamecube":
+		preferredOrder = append(preferredOrder, "dolphin")
+	case "3ds":
+		preferredOrder = append(preferredOrder, "azahar")
+	case "nds":
+		preferredOrder = append(preferredOrder, "melonds", "retroarch")
+	case "switch":
+		preferredOrder = append(preferredOrder, "ryujinx")
+	case "doom":
+		preferredOrder = append(preferredOrder, "gzdoom", "retroarch")
+	case "gba":
+		preferredOrder = append(preferredOrder, "mgba", "retroarch")
+	}
+
 	switch ext {
 	case ".gba", ".gbc", ".gb":
-		preferredOrder = []string{"mgba", "retroarch"}
-	case ".rvz", ".wbfs", ".gcm", ".gcz":
-		preferredOrder = []string{"dolphin", "retroarch"}
+		preferredOrder = append(preferredOrder, "mgba", "retroarch")
+	case ".nds", ".dsi":
+		preferredOrder = append(preferredOrder, "melonds", "retroarch")
+	case ".3ds", ".cci", ".cxi", ".3dsx", ".cia":
+		preferredOrder = append(preferredOrder, "azahar")
+	case ".nsp", ".xci", ".nro", ".nca", ".nso":
+		preferredOrder = append(preferredOrder, "ryujinx")
+	case ".pkg", ".self", ".edat":
+		preferredOrder = append(preferredOrder, "rpcs3")
+	case ".elf":
+		preferredOrder = append(preferredOrder, "pcsx2")
+	case ".rvz", ".wbfs", ".gcm", ".gcz", ".dol":
+		preferredOrder = append(preferredOrder, "dolphin", "retroarch")
 	case ".pbp", ".cso":
-		preferredOrder = []string{"ppsspp", "duckstation", "pcsx2", "retroarch"}
+		preferredOrder = append(preferredOrder, "ppsspp", "duckstation", "pcsx2", "retroarch")
 	case ".chd", ".cue", ".bin":
-		preferredOrder = []string{"pcsx2", "duckstation", "retroarch"}
+		preferredOrder = append(preferredOrder, "pcsx2", "duckstation", "rpcs3", "retroarch")
 	case ".iso":
-		preferredOrder = []string{"pcsx2", "dolphin", "duckstation", "ppsspp", "retroarch", "vlc"}
-	case ".nds", ".sfc", ".smc", ".nes", ".n64", ".z64", ".md", ".sms":
-		preferredOrder = []string{"retroarch", "mgba"}
+		preferredOrder = append(preferredOrder, "pcsx2", "dolphin", "duckstation", "ppsspp", "retroarch", "vlc")
+	case ".wad", ".ipk3", ".pk3":
+		preferredOrder = append(preferredOrder, "gzdoom", "retroarch")
+	case ".sfc", ".smc", ".nes", ".n64", ".z64", ".v64", ".md", ".gen", ".sms":
+		preferredOrder = append(preferredOrder, "retroarch")
 	case ".mkv", ".mp4", ".webm", ".avi", ".mov", ".m4v", ".ts", ".wmv", ".mp3", ".flac", ".ogg", ".wav", ".aac", ".m4a", ".opus":
-		preferredOrder = []string{"mpv", "vlc"}
+		preferredOrder = append(preferredOrder, "mpv", "vlc")
 	}
 
 	byID := make(map[string]config.EmulatorInfo, len(emulators))
@@ -331,32 +509,82 @@ func LaunchEmulatorWithSaveDir(emulatorID, target, saveDir string) error {
 		return errors.New("este emulador precisa de um caminho de arquivo local ou montado via WebDAV/rclone (não URL HTTP direta)")
 	}
 
-	var binPath string
-	for _, bin := range spec.Binaries {
-		if p, err := exec.LookPath(bin); err == nil {
-			binPath = p
-			break
-		}
-	}
+	_, binPath := findEmulatorBinary(spec.Binaries)
 	if binPath == "" {
 		return fmt.Errorf("%s não está instalado no sistema (binários verificados: %s)", spec.Name, strings.Join(spec.Binaries, ", "))
 	}
 
 	args := spec.BuildArgs(target)
-	// No mGBA, injeta automaticamente o diretório de saves do jogador ativo para funcionar mesmo com ROM 100% nuvem (read-only)
-	if id == "mgba" && saveDir != "" && !strings.ContainsRune(saveDir, '\x00') {
+	// Configura automaticamente a pasta de saves do jogador ativo quando o emulador suporta via CLI (essencial para ROMs 100% nuvem read-only)
+	if saveDir != "" && !strings.ContainsRune(saveDir, '\x00') {
 		if err := os.MkdirAll(saveDir, 0o755); err == nil {
-			args = append([]string{
-				"-C", "savegamePath=" + saveDir,
-				"-C", "savestatePath=" + saveDir,
-			}, args...)
+			switch id {
+			case "mgba":
+				args = append([]string{
+					"-C", "savegamePath=" + saveDir,
+					"-C", "savestatePath=" + saveDir,
+				}, args...)
+			case "gzdoom":
+				args = append([]string{"-savedir", saveDir}, args...)
+			}
 		}
 	}
 	cmd := exec.Command(binPath, args...)
+	cmd.Env = emulatorLaunchEnv(binPath, os.Environ())
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("falha ao iniciar %s: %w", spec.Name, err)
 	}
 	// Libera recursos do processo filho em background para evitar zumbis
 	go func() { _ = cmd.Wait() }()
 	return nil
+}
+
+func isAppImagePath(binPath string) bool {
+	if strings.HasSuffix(strings.ToLower(binPath), ".appimage") {
+		return true
+	}
+	if resolved, err := filepath.EvalSymlinks(binPath); err == nil {
+		if strings.HasSuffix(strings.ToLower(resolved), ".appimage") {
+			return true
+		}
+	}
+	return false
+}
+
+func hasLibFuse2() bool {
+	if runtime.GOOS != "linux" {
+		return true
+	}
+	for _, p := range []string{
+		"/usr/lib/libfuse.so.2",
+		"/usr/lib64/libfuse.so.2",
+		"/lib/x86_64-linux-gnu/libfuse.so.2",
+		"/usr/lib/x86_64-linux-gnu/libfuse.so.2",
+		"/lib/libfuse.so.2",
+	} {
+		if _, err := os.Stat(p); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// emulatorLaunchEnv injeta APPIMAGE_EXTRACT_AND_RUN=1 no Linux sem libfuse2 quando o emulador é um AppImage,
+// garantindo funcionamento em 1 clique no Arch/Ubuntu 24.04+/Fedora sem exigir instalação de pacotes root.
+func emulatorLaunchEnv(binPath string, baseEnv []string) []string {
+	env := make([]string, len(baseEnv))
+	copy(env, baseEnv)
+	if runtime.GOOS == "linux" && isAppImagePath(binPath) && !hasLibFuse2() {
+		hasFlag := false
+		for _, kv := range env {
+			if strings.HasPrefix(kv, "APPIMAGE_EXTRACT_AND_RUN=") {
+				hasFlag = true
+				break
+			}
+		}
+		if !hasFlag {
+			env = append(env, "APPIMAGE_EXTRACT_AND_RUN=1")
+		}
+	}
+	return env
 }

@@ -526,3 +526,78 @@ func TestCloudOnlyAndOneClickPlayDryRun(t *testing.T) {
 		t.Fatalf("PlayItem(DryRun) retornou resultado inesperado: %+v", playRes)
 	}
 }
+
+func TestFolderAwareEmulatorSelectionAndPlatformLabels(t *testing.T) {
+	allInstalled := []config.EmulatorInfo{
+		{ID: "pcsx2", Name: "PCSX2 (PlayStation 2)", Installed: true, Category: "emulator", Extensions: []string{".iso", ".chd", ".elf"}},
+		{ID: "rpcs3", Name: "RPCS3 (PlayStation 3)", Installed: true, Category: "emulator", Extensions: []string{".pkg", ".self"}},
+		{ID: "duckstation", Name: "DuckStation (PlayStation 1)", Installed: true, Category: "emulator", Extensions: []string{".chd", ".cue", ".iso"}},
+		{ID: "dolphin", Name: "Dolphin (GameCube / Wii)", Installed: true, Category: "emulator", Extensions: []string{".rvz", ".dol", ".iso"}},
+		{ID: "ppsspp", Name: "PPSSPP (PlayStation Portable)", Installed: true, Category: "emulator", Extensions: []string{".iso", ".cso", ".pbp"}},
+		{ID: "azahar", Name: "Azahar / Citra (Nintendo 3DS)", Installed: true, Category: "emulator", Extensions: []string{".3ds", ".3dsx"}},
+		{ID: "ryujinx", Name: "Ryujinx (Nintendo Switch)", Installed: true, Category: "emulator", Extensions: []string{".nro", ".nsp", ".xci"}},
+		{ID: "melonds", Name: "melonDS (Nintendo DS / DSi)", Installed: true, Category: "emulator", Extensions: []string{".nds"}},
+		{ID: "mgba", Name: "mGBA (Game Boy Advance / GB / GBC)", Installed: true, Category: "emulator", Extensions: []string{".gba"}},
+		{ID: "gzdoom", Name: "GZDoom / Freedoom (DOOM Open-Source)", Installed: true, Category: "emulator", Extensions: []string{".wad"}},
+		{ID: "retroarch", Name: "RetroArch (Multi-Console)", Installed: true, Category: "emulator", Extensions: []string{".sfc", ".nes", ".n64"}},
+	}
+
+	cases := []struct {
+		relPath  string
+		ext      string
+		wantID   string
+		wantPlat string
+	}{
+		{"Biblioteca/PS2/demo.iso", ".iso", "pcsx2", "PlayStation 2"},
+		{"Biblioteca/GameCube-Wii/demo.iso", ".iso", "dolphin", "GameCube / Wii"},
+		{"Biblioteca/PSP/demo.iso", ".iso", "ppsspp", "PSP"},
+		{"Biblioteca/PS1/demo.cue", ".cue", "duckstation", "PlayStation 1"},
+		{"Biblioteca/PS3/demo.pkg", ".pkg", "rpcs3", "PlayStation 3"},
+		{"Biblioteca/3DS/homebrew.3dsx", ".3dsx", "azahar", "Nintendo 3DS"},
+		{"Biblioteca/Switch/homebrew.nro", ".nro", "ryujinx", "Nintendo Switch"},
+		{"Biblioteca/NDS/homebrew.nds", ".nds", "melonds", "Nintendo DS"},
+		{"Biblioteca/Doom-WADs/freedoom1.wad", ".wad", "gzdoom", "DOOM / Freedoom"},
+		{"Biblioteca/GBA/celeste.gba", ".gba", "mgba", "Game Boy Advance"},
+	}
+	for _, tc := range cases {
+		gotEmu, err := SelectBestEmulatorForPath(tc.relPath, tc.ext, allInstalled)
+		if err != nil || gotEmu.ID != tc.wantID {
+			t.Fatalf("SelectBestEmulatorForPath(%q, %q) = %q (err=%v), esperava %q", tc.relPath, tc.ext, gotEmu.ID, err, tc.wantID)
+		}
+		if gotPlat := PlatformLabelForPath(tc.relPath, tc.ext); gotPlat != tc.wantPlat {
+			t.Fatalf("PlatformLabelForPath(%q, %q) = %q, esperava %q", tc.relPath, tc.ext, gotPlat, tc.wantPlat)
+		}
+	}
+
+	// Garante que o binário 'dolphin' (gerenciador de arquivos KDE) nunca está na lista do Dolphin Emulator
+	for _, spec := range knownEmulators {
+		if spec.ID == "dolphin" {
+			for _, b := range spec.Binaries {
+				if b == "dolphin" {
+					t.Fatal("binário 'dolphin' não deve ser usado para Dolphin Emulator no Linux (colide com gerenciador de arquivos KDE)")
+				}
+			}
+		}
+	}
+
+	// Garante detecção de AppImage tanto direta quanto via symlink (ex.: ~/.local/bin/pcsx2-qt -> .../pcsx2-qt.AppImage)
+	tmp := t.TempDir()
+	appImg := filepath.Join(tmp, "pcsx2-qt.AppImage")
+	if err := os.WriteFile(appImg, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sym := filepath.Join(tmp, "pcsx2-qt")
+	if err := os.Symlink(appImg, sym); err != nil {
+		t.Fatal(err)
+	}
+	if !isAppImagePath(appImg) || !isAppImagePath(sym) {
+		t.Fatalf("isAppImagePath deveria reconhecer %q e symlink %q", appImg, sym)
+	}
+	plain := filepath.Join(tmp, "mgba-qt")
+	if err := os.WriteFile(plain, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if isAppImagePath(plain) {
+		t.Fatalf("isAppImagePath não deveria marcar binário comum %q", plain)
+	}
+}

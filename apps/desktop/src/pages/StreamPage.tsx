@@ -127,6 +127,7 @@ export const StreamPage: React.FC<StreamPageProps> = ({
 
   const [category, setCategory] = useState<CategoryFilter>('game_iso');
   const [folderFilter, setFolderFilter] = useState<string>('');
+  const [librarySearch, setLibrarySearch] = useState<string>('');
   const [selectedEmulatorId, setSelectedEmulatorId] = useState<string>('');
   const [shareLink, setShareLink] = useState<StreamShareLink | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -403,6 +404,35 @@ export const StreamPage: React.FC<StreamPageProps> = ({
     }
   };
 
+  const syncedLocalFiles = useMemo(
+    () => files.filter((item) => item.localAvailable && item.cloudAvailable),
+    [files],
+  );
+
+  const handleMakeAllCloudOnly = async () => {
+    if (typeof client.setStreamFileCloudOnly !== 'function' || syncedLocalFiles.length === 0) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      let okCount = 0;
+      let freed = 0;
+      for (const item of syncedLocalFiles) {
+        const res = await client.setStreamFileCloudOnly(item.folderId, item.relativePath);
+        okCount += 1;
+        freed += res.freedBytes || 0;
+      }
+      setNotice(
+        `${okCount} item(ns) agora estão 100% na nuvem (${formatBytes(freed)} liberados no PC). Clique em qualquer jogo para rodar direto do Drive.`,
+      );
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   // --- Ações Gamer Live ---
 
   const handlePickGamerBasePath = async () => {
@@ -605,6 +635,18 @@ export const StreamPage: React.FC<StreamPageProps> = ({
     return Math.round((status.cacheHits / total) * 100);
   }, [status]);
 
+  const filteredFiles = useMemo(() => {
+    const q = librarySearch.trim().toLowerCase();
+    if (!q) return files;
+    return files.filter(
+      (item) =>
+        item.name.toLowerCase().includes(q) ||
+        (item.platformLabel ?? '').toLowerCase().includes(q) ||
+        item.folderName.toLowerCase().includes(q) ||
+        (item.recommendedEmulator ?? '').toLowerCase().includes(q),
+    );
+  }, [files, librarySearch]);
+
   const runnableEmulators = useMemo(
     () => emulators.filter((e) => e.category === 'emulator' || e.category === 'player'),
     [emulators],
@@ -749,6 +791,15 @@ export const StreamPage: React.FC<StreamPageProps> = ({
                 </p>
               </div>
               <div className="row-wrap">
+                <input
+                  type="search"
+                  aria-label="Buscar jogo ou console"
+                  className="input"
+                  style={{ width: 'auto', minWidth: 190 }}
+                  placeholder="Buscar jogo ou console..."
+                  value={librarySearch}
+                  onChange={(e) => setLibrarySearch(e.target.value)}
+                />
                 <select
                   aria-label="Filtrar por pasta"
                   className="select"
@@ -763,6 +814,17 @@ export const StreamPage: React.FC<StreamPageProps> = ({
                     </option>
                   ))}
                 </select>
+                {syncedLocalFiles.length >= 2 && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={busy}
+                    title="Remove as cópias locais de todos os itens já sincronizados e deixa tudo rodando 100% da nuvem"
+                    onClick={() => void handleMakeAllCloudOnly()}
+                  >
+                    <Cloud size={14} /> Todos 100% Nuvem ({syncedLocalFiles.length})
+                  </button>
+                )}
               </div>
             </div>
 
@@ -834,14 +896,14 @@ export const StreamPage: React.FC<StreamPageProps> = ({
 
             {loading ? (
               <div className="empty-state">Carregando biblioteca...</div>
-            ) : files.length === 0 ? (
+            ) : filteredFiles.length === 0 ? (
               <div className="empty-state">
                 Nenhum jogo encontrado neste filtro. Adicione jogos em uma pasta sincronizada ou
-                mude o filtro acima.
+                limpe a busca acima.
               </div>
             ) : (
               <div style={{ maxHeight: 420, overflowY: 'auto' }}>
-                {files.map((item) => {
+                {filteredFiles.map((item) => {
                   const isCloudOnly = !item.localAvailable && item.cloudAvailable;
                   const isBoth = item.localAvailable && item.cloudAvailable;
                   const playLabel =

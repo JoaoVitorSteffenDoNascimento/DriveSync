@@ -172,9 +172,20 @@ func (m *Manager) InitGamerLibrary(input config.GamerInitInput) (config.GamerOve
 		return config.GamerOverview{}, err
 	}
 
-	// Cria estrutura limpa da biblioteca Gamer Live
+	// Cria estrutura limpa da biblioteca Gamer Live (com pastas por plataforma)
 	subdirs := []string{
 		"Biblioteca",
+		filepath.Join("Biblioteca", "GBA"),
+		filepath.Join("Biblioteca", "NDS"),
+		filepath.Join("Biblioteca", "3DS"),
+		filepath.Join("Biblioteca", "Switch"),
+		filepath.Join("Biblioteca", "PS1"),
+		filepath.Join("Biblioteca", "PS2"),
+		filepath.Join("Biblioteca", "PS3"),
+		filepath.Join("Biblioteca", "GameCube-Wii"),
+		filepath.Join("Biblioteca", "PSP"),
+		filepath.Join("Biblioteca", "Doom-WADs"),
+		filepath.Join("Biblioteca", "Retro"),
 		"Saves",
 		"Emuladores-Portateis",
 		"Freeware-OpenSource",

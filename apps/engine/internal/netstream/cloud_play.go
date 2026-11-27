@@ -302,7 +302,7 @@ func (s *Server) PlayItem(ctx context.Context, in config.StreamPlayInput, defaul
 			return config.StreamPlayResult{}, fmt.Errorf("emulador/player %q não suportado", in.EmulatorID)
 		}
 	} else {
-		chosen, err = SelectBestEmulator(ext, emus)
+		chosen, err = SelectBestEmulatorForPath(relPath, ext, emus)
 		if err != nil {
 			return config.StreamPlayResult{}, err
 		}
