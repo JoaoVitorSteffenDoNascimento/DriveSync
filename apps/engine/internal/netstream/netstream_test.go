@@ -617,6 +617,8 @@ func TestPCWindowsWineCloudOnlyFolderAndFilter(t *testing.T) {
 	filesToCreate := map[string][]byte{
 		"Biblioteca/PC/MeuJogo/MeuJogo.exe":               exeBytes,
 		"Biblioteca/PC/MeuJogo/assets.pak":                pakBytes,
+		"Biblioteca/PC/MeuJogo/stage01.bin":               []byte("STAGE-BIN-DATA"),
+		"Biblioteca/PC/MeuJogo/intro.wmv":                 []byte("CUTSCENE-WMV"),
 		"Biblioteca/PC/MeuJogo/unins000.exe":              []byte("MZ-unins"),
 		"Biblioteca/PC/MeuJogo/UnityCrashHandler64.exe":   []byte("MZ-crash"),
 		"Biblioteca/PC/MeuJogo/_CommonRedist/vcredist.exe": []byte("MZ-vcred"),
@@ -651,8 +653,8 @@ func TestPCWindowsWineCloudOnlyFolderAndFilter(t *testing.T) {
 			if it.PlatformLabel != "PC (Windows / Wine)" {
 				t.Fatalf("esperava PlatformLabel 'PC (Windows / Wine)', obtido %q", it.PlatformLabel)
 			}
-		case "unins000.exe", "UnityCrashHandler64.exe", "vcredist.exe":
-			t.Fatalf("executável auxiliar %q não deveria aparecer na Biblioteca de Jogos", it.Name)
+		case "unins000.exe", "UnityCrashHandler64.exe", "vcredist.exe", "stage01.bin", "intro.wmv":
+			t.Fatalf("arquivo interno/auxiliar %q não deveria aparecer na Biblioteca de Jogos", it.Name)
 		}
 	}
 	if !foundMain {

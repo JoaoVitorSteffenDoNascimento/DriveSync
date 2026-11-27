@@ -1377,6 +1377,14 @@ func isIgnoredWindowsHelperExe(relPath, name string) bool {
 
 func classifyStreamFile(relPath, name, ext string) string {
 	lowExt := strings.ToLower(ext)
+	// Dentro de Biblioteca/PC/ (jogos de PC em pasta), apenas o .exe principal do jogo deve aparecer na Biblioteca;
+	// arquivos internos de assets (.bin, .img, .wav, .ogg, .wmv, .mpg, .dll, etc.) ficam ocultos como "other".
+	if folderHintFromPath(relPath) == "pc" {
+		if lowExt == ".exe" && !isIgnoredWindowsHelperExe(relPath, name) {
+			return "game_iso"
+		}
+		return "other"
+	}
 	if lowExt == ".exe" {
 		if isIgnoredWindowsHelperExe(relPath, name) {
 			return "other"
