@@ -630,8 +630,9 @@ class DriveSyncWindow(Gtk.ApplicationWindow):
         ctx.remove_class("alert-error")
         ctx.add_class("alert-error" if is_error else "alert-info")
         self.notice_lbl.set_text(msg)
-        self.notice_box.set_visible(True)
-        self.notice_box.show_all()
+        for child in self.notice_box.get_children():
+            child.show_all()
+        self.notice_box.show()
         return False
 
     def _copy_clipboard(self, text: str) -> None:

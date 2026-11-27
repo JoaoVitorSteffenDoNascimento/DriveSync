@@ -156,6 +156,19 @@ class DaemonClient:
         self.token = token or ""
         self.base_url = f"http://127.0.0.1:{self.port}"
 
+    def _reload_daemon_endpoint(self) -> bool:
+        st = read_daemon_state()
+        if not st:
+            return False
+        new_port = int(st.get("port", 0))
+        new_token = str(st.get("token") or "")
+        if new_port > 0 and (new_port != self.port or new_token != self.token):
+            self.port = new_port
+            self.token = new_token
+            self.base_url = f"http://127.0.0.1:{self.port}"
+            return True
+        return False
+
     def request(
         self,
         path: str,
@@ -164,35 +177,41 @@ class DaemonClient:
         raw_body: bytes | None = None,
         timeout: float = 30.0,
     ) -> Any:
-        url = f"{self.base_url}{path}"
-        headers = {
-            "X-DriveSync-Token": self.token,
-            "Accept": "application/json",
-        }
         data: bytes | None = None
         if raw_body is not None:
             data = raw_body
-            headers["Content-Type"] = "application/json"
         elif body is not None:
             data = json.dumps(body).encode("utf-8")
-            headers["Content-Type"] = "application/json"
 
-        req = urllib.request.Request(url, data=data, headers=headers, method=method)
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                raw = resp.read().decode("utf-8", errors="replace").strip()
-                return json.loads(raw) if raw else {}
-        except urllib.error.HTTPError as exc:
-            err_body = exc.read().decode("utf-8", errors="replace")
-            msg = f"Erro HTTP {exc.code}"
+        for attempt in range(2):
+            url = f"{self.base_url}{path}"
+            headers = {
+                "X-DriveSync-Token": self.token,
+                "Accept": "application/json",
+            }
+            if data is not None:
+                headers["Content-Type"] = "application/json"
+
+            req = urllib.request.Request(url, data=data, headers=headers, method=method)
             try:
-                parsed = json.loads(err_body)
-                if isinstance(parsed, dict) and parsed.get("error"):
-                    msg = str(parsed["error"])
-            except Exception:
-                if err_body.strip():
-                    msg = err_body.strip()
-            raise RuntimeError(msg) from exc
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    raw = resp.read().decode("utf-8", errors="replace").strip()
+                    return json.loads(raw) if raw else {}
+            except urllib.error.HTTPError as exc:
+                err_body = exc.read().decode("utf-8", errors="replace")
+                msg = f"Erro HTTP {exc.code}"
+                try:
+                    parsed = json.loads(err_body)
+                    if isinstance(parsed, dict) and parsed.get("error"):
+                        msg = str(parsed["error"])
+                except Exception:
+                    if err_body.strip():
+                        msg = err_body.strip()
+                raise RuntimeError(msg) from exc
+            except (urllib.error.URLError, OSError) as exc:
+                if attempt == 0 and self._reload_daemon_endpoint():
+                    continue
+                raise RuntimeError(f"Sem conexão com o motor drivesyncd ({exc}). Tente clicar em Atualizar.") from exc
 
     # --- Endpoints do Daemon ---
 
