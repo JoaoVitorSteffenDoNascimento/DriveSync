@@ -580,21 +580,62 @@ type StreamStatus struct {
 
 // StreamFileItem representa um arquivo disponível para streaming local ou sob demanda na nuvem.
 type StreamFileItem struct {
-	FolderID       string `json:"folderId"`
-	FolderName     string `json:"folderName"`
-	Name           string `json:"name"`
-	RelativePath   string `json:"relativePath"`
-	Extension      string `json:"extension"`
-	Category       string `json:"category"` // game_iso | video | audio | archive | other
-	SizeBytes      int64  `json:"sizeBytes"`
-	LocalAvailable bool   `json:"localAvailable"`
-	CloudAvailable bool   `json:"cloudAvailable"`
-	RemoteFileID   string `json:"remoteFileId,omitempty"`
-	LocalPath      string `json:"localPath,omitempty"`
-	StreamURL      string `json:"streamUrl"`
-	LANStreamURL   string `json:"lanStreamUrl,omitempty"`
-	WebDAVURL      string `json:"webdavUrl"`
-	ModifiedAt     string `json:"modifiedAt,omitempty"`
+	FolderID            string `json:"folderId"`
+	FolderName          string `json:"folderName"`
+	Name                string `json:"name"`
+	RelativePath        string `json:"relativePath"`
+	Extension           string `json:"extension"`
+	Category            string `json:"category"` // game_iso | video | audio | archive | other
+	PlatformLabel       string `json:"platformLabel,omitempty"`
+	RecommendedEmulator string `json:"recommendedEmulator,omitempty"`
+	SizeBytes           int64  `json:"sizeBytes"`
+	LocalAvailable      bool   `json:"localAvailable"`
+	CloudAvailable      bool   `json:"cloudAvailable"`
+	RemoteFileID        string `json:"remoteFileId,omitempty"`
+	LocalPath           string `json:"localPath,omitempty"`
+	StreamURL           string `json:"streamUrl"`
+	LANStreamURL        string `json:"lanStreamUrl,omitempty"`
+	WebDAVURL           string `json:"webdavUrl"`
+	ModifiedAt          string `json:"modifiedAt,omitempty"`
+}
+
+// StreamPlayInput solicita reprodução em 1 clique (local ou 100% na nuvem) sem configuração manual.
+type StreamPlayInput struct {
+	FolderID     string `json:"folderId"`
+	RelativePath string `json:"relativePath"`
+	EmulatorID   string `json:"emulatorId,omitempty"`
+	PreferCloud  bool   `json:"preferCloud,omitempty"`
+	DryRun       bool   `json:"dryRun,omitempty"`
+}
+
+// StreamPlayResult retorna o detalhamento do lançamento automático em 1 clique.
+type StreamPlayResult struct {
+	Launched     bool   `json:"launched"`
+	Mode         string `json:"mode"` // cloud_fuse | cloud_http | cloud_stream_cache | local
+	CloudOnly    bool   `json:"cloudOnly"`
+	EmulatorID   string `json:"emulatorId"`
+	EmulatorName string `json:"emulatorName"`
+	FolderID     string `json:"folderId"`
+	FolderName   string `json:"folderName"`
+	FileName     string `json:"fileName"`
+	Target       string `json:"target"`
+	SaveDir      string `json:"saveDir,omitempty"`
+	Message      string `json:"message"`
+}
+
+// StreamCloudOnlyInput solicita liberar o espaço local mantendo o arquivo 100% no Google Drive.
+type StreamCloudOnlyInput struct {
+	FolderID     string `json:"folderId"`
+	RelativePath string `json:"relativePath"`
+}
+
+// StreamCloudOnlyResult confirma que o arquivo passou para modo 100% na nuvem.
+type StreamCloudOnlyResult struct {
+	FolderID     string `json:"folderId"`
+	RelativePath string `json:"relativePath"`
+	RemoteFileID string `json:"remoteFileId"`
+	FreedBytes   int64  `json:"freedBytes"`
+	CloudOnly    bool   `json:"cloudOnly"`
 }
 
 // StreamShareLink representa um link temporário de compartilhamento local/LAN com QR Code SVG.

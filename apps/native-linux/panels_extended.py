@@ -203,13 +203,13 @@ def _confirm_action(parent: Gtk.Window, title: str, secondary: str) -> bool:
 # ============================================================================
 
 STREAM_SUBTABS: list[tuple[str, str, str]] = [
-    ("streaming", "Streaming & Emuladores", "radio"),
-    ("gamer", "Gamer Live, Saves & Pendrive", "gamepad"),
+    ("streaming", "Biblioteca de Jogos", "gamepad"),
+    ("gamer", "Perfis, Saves & Pendrive", "users"),
 ]
 
 
 def render_stream_panel(win: Any, box: Gtk.Box) -> None:
-    """Renderiza a aba Streaming & Jogos com sub-abas Streaming/Emuladores e Gamer Live/Saves/Pendrive."""
+    """Renderiza a aba Streaming & Jogos abrindo direto na Biblioteca de Jogos clicável em 1 clique."""
     _clear_box(box)
     if not hasattr(win, "_stream_subtab"):
         win._stream_subtab = "streaming"
@@ -219,12 +219,12 @@ def render_stream_panel(win: Any, box: Gtk.Box) -> None:
     hleft = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
     title_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     title_row.pack_start(make_icon("gamepad", 22, win._icon_primary), False, False, 0)
-    t_lbl = Gtk.Label(label="Streaming de Rede & Jogos", xalign=0)
+    t_lbl = Gtk.Label(label="Biblioteca de Jogos & Streaming", xalign=0)
     t_lbl.get_style_context().add_class("page-title")
     title_row.pack_start(t_lbl, False, False, 0)
     hleft.pack_start(title_row, False, False, 0)
     sub = Gtk.Label(
-        label="Streaming HTTP Byte-Range e WebDAV, biblioteca Gamer Live até 32 GB, saves isolados, snapshots e Kit Pendrive portátil.",
+        label="Clique em qualquer jogo para jogar na hora — inclusive 100% na nuvem, sem configuração manual.",
         xalign=0,
     )
     sub.get_style_context().add_class("page-subtitle")
@@ -293,7 +293,7 @@ def render_stream_panel(win: Any, box: Gtk.Box) -> None:
 
 
 def _render_streaming_classic_subtab(win: Any, box: Gtk.Box) -> Callable[[], None]:
-    """Renderiza o painel completo de Streaming HTTP Byte-Range, WebDAV, Emuladores e QR Code."""
+    """Renderiza a Biblioteca de Jogos em 1 clique no topo e configurações técnicas recolhidas abaixo."""
     st = win.snapshot.get("settings") or {}
     if not hasattr(win, "_stream_category"):
         win._stream_category = "game_iso"
@@ -301,6 +301,54 @@ def _render_streaming_classic_subtab(win: Any, box: Gtk.Box) -> Callable[[], Non
         win._stream_folder_filter = ""
     if not hasattr(win, "_stream_emulators_cache"):
         win._stream_emulators_cache = []
+
+    # 1. BIBLIOTECA DE JOGOS (DIRETO NO TOPO — 1 CLIQUE PARA JOGAR)
+    files_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    files_card.get_style_context().add_class("card")
+
+    fhead = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    fhead.pack_start(make_icon("gamepad", 18, win._icon_primary), False, False, 0)
+    ft_lbl = Gtk.Label(label="Seus Jogos na Biblioteca", xalign=0)
+    ft_lbl.get_style_context().add_class("card-title")
+    fhead.pack_start(ft_lbl, True, True, 0)
+
+    folder_combo = Gtk.ComboBoxText()
+    folder_combo.append("", "Todas as pastas")
+    for f in (win.snapshot.get("folders") or []):
+        folder_combo.append(str(f.get("id") or ""), str(f.get("name") or "Pasta"))
+    folder_combo.set_active_id(win._stream_folder_filter or "")
+    fhead.pack_start(folder_combo, False, False, 0)
+    files_card.pack_start(fhead, False, False, 0)
+
+    # Filtros compactos de categoria (Jogos vem selecionado por padrão)
+    filter_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    cat_buttons: dict[str, Gtk.Button] = {}
+    for cat_key, cat_lbl, cat_ic in [
+        ("game_iso", "Jogos", "gamepad"),
+        ("video", "Vídeos", "tv"),
+        ("audio", "Áudio", "radio"),
+        ("all", "Tudo", "files"),
+    ]:
+        b = make_icon_button(
+            cat_lbl,
+            cat_ic,
+            "#ffffff" if win._stream_category == cat_key else win._icon_text,
+            14,
+            "btn-primary" if win._stream_category == cat_key else "btn",
+        )
+        cat_buttons[cat_key] = b
+        filter_row.pack_start(b, False, False, 0)
+    files_card.pack_start(filter_row, False, False, 0)
+
+    files_list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    files_card.pack_start(files_list_box, False, False, 0)
+    box.pack_start(files_card, False, False, 0)
+
+    # 2. CONFIGURAÇÕES AVANÇADAS RECOLHIDAS POR PADRÃO (SEM POLUIR A BIBLIOTECA)
+    adv_expander = Gtk.Expander(label="Configurações avançadas (Servidor LAN, WebDAV, Cache e Emuladores)")
+    adv_expander.set_expanded(False)
+    adv_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+    adv_box.set_margin_top(10)
 
     # Painel de Controle do Servidor
     ctrl_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
@@ -358,49 +406,7 @@ def _render_streaming_classic_subtab(win: Any, box: Gtk.Box) -> Callable[[], Non
     # Área de métricas ao vivo + URLs + comandos de montagem
     stats_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
     ctrl_card.pack_start(stats_box, False, False, 0)
-    box.pack_start(ctrl_card, False, False, 0)
-
-    # Seção de Arquivos / Biblioteca de Streaming
-    files_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-    files_card.get_style_context().add_class("card")
-
-    fhead = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-    fhead.pack_start(make_icon("disc", 18, win._icon_primary), False, False, 0)
-    ft_lbl = Gtk.Label(label="Jogos, ISOs & Mídia Disponíveis", xalign=0)
-    ft_lbl.get_style_context().add_class("card-title")
-    fhead.pack_start(ft_lbl, True, True, 0)
-
-    folder_combo = Gtk.ComboBoxText()
-    folder_combo.append("", "Todas as pastas")
-    for f in (win.snapshot.get("folders") or []):
-        folder_combo.append(str(f.get("id") or ""), str(f.get("name") or "Pasta"))
-    folder_combo.set_active_id(win._stream_folder_filter or "")
-    fhead.pack_start(folder_combo, False, False, 0)
-    files_card.pack_start(fhead, False, False, 0)
-
-    # Filtros de categoria
-    filter_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-    cat_buttons: dict[str, Gtk.Button] = {}
-    for cat_key, cat_lbl, cat_ic in [
-        ("game_iso", "Jogos & ISOs", "gamepad"),
-        ("video", "Vídeos", "tv"),
-        ("audio", "Áudio", "radio"),
-        ("all", "Todos os arquivos", "files"),
-    ]:
-        b = make_icon_button(
-            cat_lbl,
-            cat_ic,
-            "#ffffff" if win._stream_category == cat_key else win._icon_text,
-            14,
-            "btn-primary" if win._stream_category == cat_key else "btn",
-        )
-        cat_buttons[cat_key] = b
-        filter_row.pack_start(b, False, False, 0)
-    files_card.pack_start(filter_row, False, False, 0)
-
-    files_list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-    files_card.pack_start(files_list_box, False, False, 0)
-    box.pack_start(files_card, False, False, 0)
+    adv_box.pack_start(ctrl_card, False, False, 0)
 
     # Seção de Emuladores, Players & Guia PS2 OPL na LAN
     emu_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
@@ -414,7 +420,10 @@ def _render_streaming_classic_subtab(win: Any, box: Gtk.Box) -> Callable[[], Non
 
     emu_list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
     emu_card.pack_start(emu_list_box, False, False, 0)
-    box.pack_start(emu_card, False, False, 0)
+    adv_box.pack_start(emu_card, False, False, 0)
+
+    adv_expander.add(adv_box)
+    box.pack_start(adv_expander, False, False, 0)
 
     guide_holder: dict[str, str] = {}
 
@@ -523,13 +532,52 @@ def _render_streaming_classic_subtab(win: Any, box: Gtk.Box) -> Callable[[], Non
 
         stats_box.show_all()
 
+    def _do_play_one_click(item: dict[str, Any]) -> None:
+        fid = str(item.get("folderId") or "")
+        rel = str(item.get("relativePath") or "")
+        name = str(item.get("name") or "arquivo")
+        cloud_only = bool(item.get("cloudAvailable")) and not bool(item.get("localAvailable"))
+        if cloud_only:
+            win._show_notice(f"Abrindo '{name}' 100% direto da nuvem...")
+        else:
+            win._show_notice(f"Abrindo '{name}'...")
+        win._run_bg(
+            lambda: win.client.play_stream_item(fid, rel),
+            lambda res: (
+                win._show_notice(str(res.get("message") or f"'{name}' iniciado com sucesso.")),
+                _load_status(),
+            ),
+            lambda err: win._show_notice(err, is_error=True),
+        )
+
+    def _do_make_cloud_only(item: dict[str, Any]) -> None:
+        fid = str(item.get("folderId") or "")
+        rel = str(item.get("relativePath") or "")
+        name = str(item.get("name") or "arquivo")
+        if not _confirm_action(
+            win,
+            f"Deixar '{name}' 100% na nuvem?",
+            "A cópia do disco local será removida para liberar espaço, mas o jogo continua salvo no Google Drive e pode ser jogado em 1 clique direto da nuvem.",
+        ):
+            return
+        win._run_bg(
+            lambda: win.client.set_stream_file_cloud_only(fid, rel),
+            lambda res: (
+                win._show_notice(
+                    f"'{name}' agora está 100% na nuvem ({format_bytes(res.get('freedBytes'))} liberados no PC). Clique em Jogar para rodar direto do Drive."
+                ),
+                _load_files(),
+            ),
+            lambda err: win._show_notice(err, is_error=True),
+        )
+
     def _render_files(items: list[dict[str, Any]]) -> None:
         if not files_list_box.get_parent():
             return
         _clear_box(files_list_box)
         if not items:
             empty = Gtk.Label(
-                label="Nenhum arquivo encontrado neste filtro. Conecte uma pasta com jogos/mídia ou mude para 'Todos os arquivos'.",
+                label="Nenhum jogo encontrado neste filtro. Adicione jogos na sua pasta sincronizada ou mude o filtro acima.",
                 xalign=0,
             )
             empty.get_style_context().add_class("muted")
@@ -539,56 +587,76 @@ def _render_streaming_classic_subtab(win: Any, box: Gtk.Box) -> Callable[[], Non
             return
 
         for item in items[:120]:
-            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
             row.get_style_context().add_class("list-row")
 
             cat = str(item.get("category") or "other")
             ic_name = {"game_iso": "gamepad", "video": "tv", "audio": "radio"}.get(cat, "files")
-            row.pack_start(make_icon(ic_name, 17, win._icon_primary), False, False, 0)
+            is_cloud_only = bool(item.get("cloudAvailable")) and not bool(item.get("localAvailable"))
+            is_both = bool(item.get("localAvailable")) and bool(item.get("cloudAvailable"))
 
-            info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            # Área principal clicável: clicar em cima do jogo já inicia direto em 1 clique!
+            click_box = Gtk.EventBox()
+            click_box.set_visible_window(False)
+            click_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            click_inner.pack_start(make_icon(ic_name, 20, win._icon_primary), False, False, 0)
+
+            info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
             top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
             nm = Gtk.Label(xalign=0)
             nm.set_markup(f"<b>{GLib.markup_escape_text(str(item.get('name') or ''))}</b>")
             nm.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
             top.pack_start(nm, False, False, 0)
+            plat = str(item.get("platformLabel") or "")
+            if plat:
+                top.pack_start(_make_badge(plat, "badge-muted"), False, False, 0)
             top.pack_start(_make_badge(format_bytes(item.get("sizeBytes")), "badge-muted"), False, False, 0)
-            if item.get("localAvailable") and item.get("cloudAvailable"):
+            if is_cloud_only:
+                top.pack_start(_make_badge("100% Nuvem", "badge-syncing"), False, False, 0)
+            elif is_both:
                 top.pack_start(_make_badge("Local + Nuvem", "badge-ok"), False, False, 0)
             elif item.get("localAvailable"):
                 top.pack_start(_make_badge("Local", "badge-ok"), False, False, 0)
-            elif item.get("cloudAvailable"):
-                top.pack_start(_make_badge("Nuvem sob demanda", "badge-syncing"), False, False, 0)
             info.pack_start(top, False, False, 0)
 
-            sub_lbl = Gtk.Label(
-                label=f"{item.get('folderName', '')}  •  {item.get('relativePath', '')}",
-                xalign=0,
-            )
+            folder_name = str(item.get("folderName") or "Pasta")
+            rec_emu = str(item.get("recommendedEmulator") or "")
+            sub_parts = [f"Pasta: {folder_name}"]
+            if rec_emu:
+                sub_parts.append(f"Abre com {rec_emu.split(' (')[0]}")
+            sub_lbl = Gtk.Label(label="  •  ".join(sub_parts), xalign=0)
             sub_lbl.get_style_context().add_class("muted")
-            sub_lbl.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+            sub_lbl.set_ellipsize(Pango.EllipsizeMode.END)
             info.pack_start(sub_lbl, False, False, 0)
-            row.pack_start(info, True, True, 0)
+
+            click_inner.pack_start(info, True, True, 0)
+            click_box.add(click_inner)
+            click_box.set_tooltip_text("Clique para abrir este item agora")
+            click_box.connect(
+                "button-press-event",
+                lambda _w, ev, it=item: (_do_play_one_click(it), True)[1] if ev.button == 1 else False,
+            )
+            row.pack_start(click_box, True, True, 0)
 
             acts = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
             acts.set_valign(Gtk.Align.CENTER)
 
-            remote_id = str(item.get("remoteFileId") or "")
-            if remote_id:
-                b_pre = make_icon_button("Prefetch 2 MiB", "zap", win._icon_text, 13, "btn")
-                b_pre.connect(
-                    "clicked",
-                    lambda _w, fid=remote_id, fn=str(item.get("name") or ""): _do_prefetch(fid, fn),
-                )
-                acts.pack_start(b_pre, False, False, 0)
+            play_lbl = "Jogar" if cat == "game_iso" else ("Assistir" if cat == "video" else ("Ouvir" if cat == "audio" else "Abrir"))
+            b_play = make_icon_button(play_lbl, "play", "#ffffff", 13, "btn-primary")
+            b_play.connect("clicked", lambda _w, it=item: _do_play_one_click(it))
+            acts.pack_start(b_play, False, False, 0)
 
-            b_open = make_icon_button("Abrir no Emulador/Player", "external-link", "#ffffff", 13, "btn-primary")
-            b_open.connect("clicked", lambda _w, it=item: _open_launch_dialog(win, it, win._stream_emulators_cache))
-            acts.pack_start(b_open, False, False, 0)
+            if is_both:
+                b_cloud = make_icon_button("Só Nuvem", "cloud", win._icon_text, 13, "btn")
+                b_cloud.set_tooltip_text("Libera o espaço local e deixa o jogo 100% no Google Drive")
+                b_cloud.connect("clicked", lambda _w, it=item: _do_make_cloud_only(it))
+                acts.pack_start(b_cloud, False, False, 0)
 
-            b_qr = make_icon_button("Link + QR", "qr-code", win._icon_text, 13, "btn")
-            b_qr.connect("clicked", lambda _w, it=item: _open_share_qr_modal(win, it))
-            acts.pack_start(b_qr, False, False, 0)
+            if item.get("localAvailable"):
+                b_qr = make_icon_button("QR", "qr-code", win._icon_text, 13, "btn")
+                b_qr.set_tooltip_text("Compartilhar na rede LAN com QR Code")
+                b_qr.connect("clicked", lambda _w, it=item: _open_share_qr_modal(win, it))
+                acts.pack_start(b_qr, False, False, 0)
 
             row.pack_start(acts, False, False, 0)
             files_list_box.pack_start(row, False, False, 0)

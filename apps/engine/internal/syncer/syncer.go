@@ -572,9 +572,23 @@ func (s *Syncer) SyncFolder(ctx context.Context, folderID string) error {
 		switch {
 		// 1) Somente no Drive
 		case hasRemote && !hasLocal:
-			// Se já tinha sido sincronizado antes e o usuário apagou localmente
+			// Se já tinha sido sincronizado antes e o usuário apagou localmente (ou ativou modo 100% Nuvem)
 			if hasState && !st.DeletedOnRemote {
 				remoteChanged := (rem.MD5 != "" && rem.MD5 != st.RemoteMD5) || (rem.MD5 == "" && rem.ModTime.After(parseTime(st.RemoteModTime)))
+				if st.IgnoredLocalDelete {
+					// Mantém o arquivo 100% na nuvem (nunca apaga no Drive nem rebaixa automaticamente);
+					// se mudou na nuvem, apenas atualiza metadados para o streaming servir a versão nova.
+					if remoteChanged || rem.ID != st.RemoteFileID || (rem.Size > 0 && rem.Size != st.LocalSize) {
+						st.RemoteFileID = rem.ID
+						st.RemoteMD5 = rem.MD5
+						st.RemoteModTime = rem.ModTime.Format(time.RFC3339Nano)
+						if rem.Size > 0 {
+							st.LocalSize = rem.Size
+						}
+						_ = s.store.UpsertSyncedFile(st)
+					}
+					continue
+				}
 				if folder.Direction == config.DirectionBidirectional && folder.OnLocalDelete == config.LocalDeleteTrashRemote && !remoteChanged {
 					if !rem.CanTrash {
 						st.IgnoredLocalDelete = true

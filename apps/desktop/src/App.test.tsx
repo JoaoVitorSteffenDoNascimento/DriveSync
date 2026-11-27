@@ -327,6 +327,25 @@ function createMockClient(snapshot: DaemonSnapshot): DaemonClient {
       },
     ]),
     launchStreamEmulator: vi.fn().mockResolvedValue({ launched: true }),
+    playStreamItem: vi.fn().mockResolvedValue({
+      launched: true,
+      mode: 'cloud_fuse',
+      cloudOnly: true,
+      emulatorId: 'pcsx2',
+      emulatorName: 'PCSX2 (PlayStation 2)',
+      folderId: 'master-1',
+      folderName: 'Pasta Equipe',
+      fileName: 'ShadowOfTheColossus.iso',
+      target: '/tmp/cloud-drive/master-1/PS2/ShadowOfTheColossus.iso',
+      message: 'PCSX2 aberto 100% na nuvem — ShadowOfTheColossus.iso',
+    }),
+    setStreamFileCloudOnly: vi.fn().mockResolvedValue({
+      folderId: 'master-1',
+      relativePath: 'PS2/ShadowOfTheColossus.iso',
+      remoteFileId: 'drive-iso-1',
+      freedBytes: 2_400_000_000,
+      cloudOnly: true,
+    }),
     clearStreamCache: vi.fn().mockResolvedValue({
       running: true,
       port: 47832,
@@ -997,10 +1016,25 @@ describe('App UI DriveSync', () => {
       await waitForText(container, 'ShadowOfTheColossus.iso');
 
       expect(container.textContent).toContain('Streaming de Rede & Jogos');
+      expect(container.textContent).toContain('Biblioteca de Jogos');
+      expect(container.textContent).toContain('Pasta: Drive Master Equipe');
       expect(container.textContent).toContain('Cache Hit Rate');
       expect(container.textContent).toContain('90%');
       expect(container.textContent).toContain('Montagem como Disco de Rede (WebDAV)');
       expect(container.textContent).toContain('PCSX2 (PlayStation 2)');
+
+      // Jogar em 1 clique sem configuração manual
+      const playBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+        b.textContent?.trim() === 'Jogar',
+      );
+      expect(playBtn).toBeDefined();
+      await act(async () => {
+        playBtn!.click();
+      });
+      expect(mockClient.playStreamItem).toHaveBeenCalledWith({
+        folderId: 'master-1',
+        relativePath: 'PS2/ShadowOfTheColossus.iso',
+      });
 
       // Compartilha na LAN e valida QR Code renderizado via data URI seguro (img)
       const shareLanBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find((b) =>

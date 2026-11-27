@@ -441,3 +441,88 @@ func TestWebDAVCloudOnlyPropfindAndRangeStream(t *testing.T) {
 		t.Fatal("esperava ao menos 1 leitura na nuvem para arquivo WebDAV cloud-only")
 	}
 }
+
+func TestCloudOnlyAndOneClickPlayDryRun(t *testing.T) {
+	romData := bytes.Repeat([]byte("GBA-ONECLICK-CLOUD-"), 512)
+	fakeCloud := &fakeCloudReader{data: romData}
+	srv, store, folder := setupTestStreamServer(t, fakeCloud)
+	defer srv.Stop()
+
+	// Cria arquivo local + registro sincronizado no Google Drive
+	gbaDir := filepath.Join(folder.LocalPath, "Biblioteca", "GBA")
+	if err := os.MkdirAll(gbaDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	localGBA := filepath.Join(gbaDir, "Celeste.gba")
+	if err := os.WriteFile(localGBA, romData, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpsertSyncedFile(db.SyncedFileRecord{
+		FolderID:      folder.ID,
+		RelativePath:  "Biblioteca/GBA/Celeste.gba",
+		RemoteFileID:  "gdrive-celeste-cloud-1",
+		RemoteModTime: time.Now().UTC().Format(time.RFC3339),
+		LocalSize:     int64(len(romData)),
+		Origin:        "local",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1) Marca como 100% na nuvem -> deve apagar apenas cópia local e gravar IgnoredLocalDelete=true
+	coRes, err := srv.SetFileCloudOnly(folder.ID, "Biblioteca/GBA/Celeste.gba")
+	if err != nil {
+		t.Fatalf("SetFileCloudOnly falhou: %v", err)
+	}
+	if !coRes.CloudOnly || coRes.FreedBytes != int64(len(romData)) {
+		t.Fatalf("resultado cloud-only inesperado: %+v", coRes)
+	}
+	if _, statErr := os.Stat(localGBA); !os.IsNotExist(statErr) {
+		t.Fatalf("esperava arquivo local removido após SetFileCloudOnly, statErr=%v", statErr)
+	}
+	syncedAfter, _ := store.GetSyncedFiles(folder.ID)
+	rec := syncedAfter["Biblioteca/GBA/Celeste.gba"]
+	if !rec.IgnoredLocalDelete {
+		t.Fatal("esperava IgnoredLocalDelete=true após SetFileCloudOnly")
+	}
+
+	// 2) ListStreamFiles deve listar o jogo como 100% Nuvem com rótulo Game Boy Advance
+	items, err := srv.ListStreamFiles(folder.ID, "game_iso")
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundCloud := false
+	for _, it := range items {
+		if it.Name == "Celeste.gba" {
+			foundCloud = true
+			if it.LocalAvailable || !it.CloudAvailable || it.PlatformLabel != "Game Boy Advance" {
+				t.Fatalf("item cloud-only inesperado: %+v", it)
+			}
+		}
+	}
+	if !foundCloud {
+		t.Fatalf("Celeste.gba não apareceu em ListStreamFiles: %+v", items)
+	}
+
+	// 3) SelectBestEmulator deve priorizar mGBA para .gba quando instalado
+	best, err := SelectBestEmulator(".gba", []config.EmulatorInfo{
+		{ID: "retroarch", Name: "RetroArch", Installed: true, Category: "emulator", Extensions: []string{".gba"}},
+		{ID: "mgba", Name: "mGBA", Installed: true, Category: "emulator", Extensions: []string{".gba"}},
+	})
+	if err != nil || best.ID != "mgba" {
+		t.Fatalf("SelectBestEmulator(.gba) esperado mgba, obtido %+v err=%v", best, err)
+	}
+
+	// 4) PlayItem em modo DryRun deve auto-iniciar streaming e resolver alvo 100% nuvem sem precisar de configuração manual
+	playRes, err := srv.PlayItem(context.Background(), config.StreamPlayInput{
+		FolderID:     folder.ID,
+		RelativePath: "Biblioteca/GBA/Celeste.gba",
+		EmulatorID:   "mpv",
+		DryRun:       true,
+	}, "")
+	if err != nil {
+		t.Fatalf("PlayItem(DryRun) falhou: %v", err)
+	}
+	if !playRes.Launched || !playRes.CloudOnly || playRes.Mode != "cloud_http" || !strings.Contains(playRes.Target, "/cloud/") {
+		t.Fatalf("PlayItem(DryRun) retornou resultado inesperado: %+v", playRes)
+	}
+}

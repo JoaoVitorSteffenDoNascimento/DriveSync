@@ -152,6 +152,8 @@ export interface StreamFileItem {
   relativePath: string;
   extension: string;
   category: 'game_iso' | 'video' | 'audio' | 'archive' | 'other' | string;
+  platformLabel?: string;
+  recommendedEmulator?: string;
   sizeBytes: number;
   localAvailable: boolean;
   cloudAvailable: boolean;
@@ -161,6 +163,28 @@ export interface StreamFileItem {
   lanStreamUrl?: string;
   webdavUrl: string;
   modifiedAt?: string;
+}
+
+export interface StreamPlayResult {
+  launched: boolean;
+  mode: 'cloud_fuse' | 'cloud_http' | 'cloud_stream_cache' | 'local' | string;
+  cloudOnly: boolean;
+  emulatorId: string;
+  emulatorName: string;
+  folderId: string;
+  folderName: string;
+  fileName: string;
+  target: string;
+  saveDir?: string;
+  message: string;
+}
+
+export interface StreamCloudOnlyResult {
+  folderId: string;
+  relativePath: string;
+  remoteFileId: string;
+  freedBytes: number;
+  cloudOnly: boolean;
 }
 
 export interface StreamPrefetchResult {
@@ -812,6 +836,25 @@ export class DaemonClient {
     return this.request<{ launched: boolean }>('/api/stream/launch', {
       method: 'POST',
       body: JSON.stringify({ emulatorId, target }),
+    });
+  }
+
+  playStreamItem(input: {
+    folderId: string;
+    relativePath: string;
+    emulatorId?: string;
+    preferCloud?: boolean;
+  }): Promise<StreamPlayResult> {
+    return this.request<StreamPlayResult>('/api/stream/play', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  setStreamFileCloudOnly(folderId: string, relativePath: string): Promise<StreamCloudOnlyResult> {
+    return this.request<StreamCloudOnlyResult>('/api/stream/cloud-only', {
+      method: 'POST',
+      body: JSON.stringify({ folderId, relativePath }),
     });
   }
 

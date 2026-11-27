@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -35,6 +36,8 @@ func (s *Server) registerExtendedRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/stream/share-link", s.withAuth(s.handleStreamShareLink))
 	mux.HandleFunc("/api/stream/emulators", s.withAuth(s.handleStreamEmulators))
 	mux.HandleFunc("/api/stream/launch", s.withAuth(s.handleStreamLaunch))
+	mux.HandleFunc("/api/stream/play", s.withAuth(s.handleStreamPlay))
+	mux.HandleFunc("/api/stream/cloud-only", s.withAuth(s.handleStreamCloudOnly))
 	mux.HandleFunc("/api/stream/cache/clear", s.withAuth(s.handleStreamCacheClear))
 
 	// Busca, Ferramentas, Quarentena, Cofre E2E, Tags, Backup e Diagnóstico
@@ -453,6 +456,71 @@ func (s *Server) handleStreamLaunch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"launched": true})
+}
+
+func (s *Server) resolveActiveGamerSaveDir() string {
+	if s.gamer == nil {
+		return ""
+	}
+	ov, err := s.gamer.GetOverview()
+	if err != nil || !ov.Initialized {
+		return ""
+	}
+	for _, p := range ov.Profiles {
+		if p.Active && strings.TrimSpace(p.SavePath) != "" {
+			return p.SavePath
+		}
+	}
+	if strings.TrimSpace(ov.LibraryPath) != "" {
+		return filepath.Join(ov.LibraryPath, "Saves", "ATIVO")
+	}
+	return ""
+}
+
+func (s *Server) handleStreamPlay(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "método não permitido")
+		return
+	}
+	if s.stream == nil {
+		writeErr(w, http.StatusServiceUnavailable, "servidor de streaming indisponível")
+		return
+	}
+	var body config.StreamPlayInput
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "JSON inválido")
+		return
+	}
+	res, err := s.stream.PlayItem(r.Context(), body, s.resolveActiveGamerSaveDir())
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.Broadcast("snapshot_dirty", map[string]bool{"dirty": true})
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleStreamCloudOnly(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "método não permitido")
+		return
+	}
+	if s.stream == nil {
+		writeErr(w, http.StatusServiceUnavailable, "servidor de streaming indisponível")
+		return
+	}
+	var body config.StreamCloudOnlyInput
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "JSON inválido")
+		return
+	}
+	res, err := s.stream.SetFileCloudOnly(body.FolderID, body.RelativePath)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.Broadcast("snapshot_dirty", map[string]bool{"dirty": true})
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (s *Server) handleStreamCacheClear(w http.ResponseWriter, r *http.Request) {

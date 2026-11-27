@@ -206,10 +206,104 @@ func BuildMountCommands(baseURL, webdavURL, lanIP string, port int) map[string]s
 	}
 }
 
+// PlatformLabelForExt retorna um rótulo amigável de plataforma/tipo para exibição limpa na biblioteca.
+func PlatformLabelForExt(ext string) string {
+	switch strings.ToLower(strings.TrimSpace(ext)) {
+	case ".gba":
+		return "Game Boy Advance"
+	case ".gbc":
+		return "Game Boy Color"
+	case ".gb":
+		return "Game Boy"
+	case ".nds":
+		return "Nintendo DS"
+	case ".sfc", ".smc":
+		return "Super Nintendo"
+	case ".nes":
+		return "NES"
+	case ".n64", ".z64":
+		return "Nintendo 64"
+	case ".md":
+		return "Mega Drive"
+	case ".sms":
+		return "Master System"
+	case ".rvz", ".wbfs", ".gcm", ".gcz":
+		return "GameCube / Wii"
+	case ".pbp", ".cso":
+		return "PSP / PS1"
+	case ".chd", ".cue", ".bin":
+		return "PlayStation / Disco"
+	case ".iso":
+		return "ISO / Console"
+	case ".nsp", ".xci":
+		return "Nintendo Switch"
+	case ".mkv", ".mp4", ".webm", ".avi", ".mov", ".m4v", ".ts", ".wmv":
+		return "Vídeo"
+	case ".mp3", ".flac", ".ogg", ".wav", ".aac", ".m4a", ".opus":
+		return "Áudio"
+	default:
+		return "Arquivo"
+	}
+}
+
+// SelectBestEmulator escolhe automaticamente o melhor emulador/player instalado para a extensão do arquivo.
+func SelectBestEmulator(ext string, emulators []config.EmulatorInfo) (config.EmulatorInfo, error) {
+	ext = strings.ToLower(strings.TrimSpace(ext))
+	preferredOrder := []string{}
+	switch ext {
+	case ".gba", ".gbc", ".gb":
+		preferredOrder = []string{"mgba", "retroarch"}
+	case ".rvz", ".wbfs", ".gcm", ".gcz":
+		preferredOrder = []string{"dolphin", "retroarch"}
+	case ".pbp", ".cso":
+		preferredOrder = []string{"ppsspp", "duckstation", "pcsx2", "retroarch"}
+	case ".chd", ".cue", ".bin":
+		preferredOrder = []string{"pcsx2", "duckstation", "retroarch"}
+	case ".iso":
+		preferredOrder = []string{"pcsx2", "dolphin", "duckstation", "ppsspp", "retroarch", "vlc"}
+	case ".nds", ".sfc", ".smc", ".nes", ".n64", ".z64", ".md", ".sms":
+		preferredOrder = []string{"retroarch", "mgba"}
+	case ".mkv", ".mp4", ".webm", ".avi", ".mov", ".m4v", ".ts", ".wmv", ".mp3", ".flac", ".ogg", ".wav", ".aac", ".m4a", ".opus":
+		preferredOrder = []string{"mpv", "vlc"}
+	}
+
+	byID := make(map[string]config.EmulatorInfo, len(emulators))
+	for _, e := range emulators {
+		byID[strings.ToLower(e.ID)] = e
+	}
+	for _, id := range preferredOrder {
+		if e, ok := byID[id]; ok && e.Installed {
+			return e, nil
+		}
+	}
+	for _, e := range emulators {
+		if !e.Installed || (e.Category != "emulator" && e.Category != "player") {
+			continue
+		}
+		for _, supported := range e.Extensions {
+			if strings.EqualFold(supported, ext) {
+				return e, nil
+			}
+		}
+	}
+	for _, e := range emulators {
+		if e.Installed && (e.Category == "emulator" || e.Category == "player") {
+			return e, nil
+		}
+	}
+	return config.EmulatorInfo{}, fmt.Errorf("nenhum emulador ou player compatível com %s está instalado neste dispositivo", ext)
+}
+
 // LaunchEmulator inicia um emulador ou player detectado de forma segura (sem shell, whitelist estrita).
 func LaunchEmulator(emulatorID, target string) error {
+	return LaunchEmulatorWithSaveDir(emulatorID, target, "")
+}
+
+// LaunchEmulatorWithSaveDir inicia um emulador ou player configurando automaticamente a pasta de saves quando suportado.
+func LaunchEmulatorWithSaveDir(emulatorID, target, saveDir string) error {
 	id := strings.ToLower(strings.TrimSpace(emulatorID))
 	target = strings.TrimSpace(target)
+	saveDir = strings.TrimSpace(saveDir)
 	if target == "" || strings.ContainsRune(target, '\x00') {
 		return errors.New("arquivo ou URL alvo inválido")
 	}
@@ -249,6 +343,15 @@ func LaunchEmulator(emulatorID, target string) error {
 	}
 
 	args := spec.BuildArgs(target)
+	// No mGBA, injeta automaticamente o diretório de saves do jogador ativo para funcionar mesmo com ROM 100% nuvem (read-only)
+	if id == "mgba" && saveDir != "" && !strings.ContainsRune(saveDir, '\x00') {
+		if err := os.MkdirAll(saveDir, 0o755); err == nil {
+			args = append([]string{
+				"-C", "savegamePath=" + saveDir,
+				"-C", "savestatePath=" + saveDir,
+			}, args...)
+		}
+	}
 	cmd := exec.Command(binPath, args...)
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("falha ao iniciar %s: %w", spec.Name, err)

@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"sort"
@@ -102,6 +103,12 @@ type Server struct {
 
 	shareMu sync.RWMutex
 	shares  map[string]shareEntry
+
+	// Ponto de montagem virtual FUSE (rclone mount sobre o próprio WebDAV local) para play 100% nuvem em 1 clique
+	mountMu   sync.Mutex
+	mountDir  string
+	mountPort int
+	mountCmd  *exec.Cmd
 
 	// Deduplicação (singleflight) de blocos em voo para múltiplos jogadores lendo o mesmo jogo da nuvem
 	inFlightMu sync.Mutex
@@ -224,6 +231,7 @@ func (s *Server) Start(port int, bindLAN bool, pin string, cacheMaxMB int) (conf
 }
 
 func (s *Server) stopLocked() error {
+	s.unmountCloudDrive()
 	if !s.running {
 		return nil
 	}
@@ -1370,6 +1378,13 @@ func (s *Server) ListStreamFiles(filterFolderID, filterCategory string) ([]confi
 	if len(st.LANURLs) > 0 {
 		lanBase = st.LANURLs[0]
 	}
+	emus := DetectEmulators(st.BaseURL, st.WebDAVURL)
+	pickRecEmu := func(ext string) string {
+		if best, err := SelectBestEmulator(ext, emus); err == nil {
+			return best.Name
+		}
+		return ""
+	}
 
 	var out []config.StreamFileItem
 	for _, folder := range folders {
@@ -1424,21 +1439,23 @@ func (s *Server) ListStreamFiles(filterFolderID, filterCategory string) ([]confi
 			davURL := fmt.Sprintf("%s/dav/%s%s", st.BaseURL, url.PathEscape(folder.ID), escapedRel)
 
 			out = append(out, config.StreamFileItem{
-				FolderID:       folder.ID,
-				FolderName:     folder.Name,
-				Name:           name,
-				RelativePath:   relSlash,
-				Extension:      ext,
-				Category:       cat,
-				SizeBytes:      info.Size(),
-				LocalAvailable: true,
-				CloudAvailable: cloudAvail,
-				RemoteFileID:   rec.RemoteFileID,
-				LocalPath:      p,
-				StreamURL:      streamURL,
-				LANStreamURL:   lanStreamURL,
-				WebDAVURL:      davURL,
-				ModifiedAt:     info.ModTime().Format(time.RFC3339),
+				FolderID:            folder.ID,
+				FolderName:          folder.Name,
+				Name:                name,
+				RelativePath:        relSlash,
+				Extension:           ext,
+				Category:            cat,
+				PlatformLabel:       PlatformLabelForExt(ext),
+				RecommendedEmulator: pickRecEmu(ext),
+				SizeBytes:           info.Size(),
+				LocalAvailable:      true,
+				CloudAvailable:      cloudAvail,
+				RemoteFileID:        rec.RemoteFileID,
+				LocalPath:           p,
+				StreamURL:           streamURL,
+				LANStreamURL:        lanStreamURL,
+				WebDAVURL:           davURL,
+				ModifiedAt:          info.ModTime().Format(time.RFC3339),
 			})
 			return nil
 		})
@@ -1460,20 +1477,22 @@ func (s *Server) ListStreamFiles(filterFolderID, filterCategory string) ([]confi
 				lanStreamURL = fmt.Sprintf("%s/cloud/%s/%s/%s", lanBase, url.PathEscape(folder.ID), url.PathEscape(rec.RemoteFileID), url.PathEscape(name))
 			}
 			out = append(out, config.StreamFileItem{
-				FolderID:       folder.ID,
-				FolderName:     folder.Name,
-				Name:           name,
-				RelativePath:   relSlash,
-				Extension:      ext,
-				Category:       cat,
-				SizeBytes:      rec.LocalSize,
-				LocalAvailable: false,
-				CloudAvailable: true,
-				RemoteFileID:   rec.RemoteFileID,
-				StreamURL:      cloudURL,
-				LANStreamURL:   lanStreamURL,
-				WebDAVURL:      fmt.Sprintf("%s/dav/%s%s", st.BaseURL, url.PathEscape(folder.ID), escapeDAVPath(relSlash)),
-				ModifiedAt:     rec.RemoteModTime,
+				FolderID:            folder.ID,
+				FolderName:          folder.Name,
+				Name:                name,
+				RelativePath:        relSlash,
+				Extension:           ext,
+				Category:            cat,
+				PlatformLabel:       PlatformLabelForExt(ext),
+				RecommendedEmulator: pickRecEmu(ext),
+				SizeBytes:           rec.LocalSize,
+				LocalAvailable:      false,
+				CloudAvailable:      true,
+				RemoteFileID:        rec.RemoteFileID,
+				StreamURL:           cloudURL,
+				LANStreamURL:        lanStreamURL,
+				WebDAVURL:           fmt.Sprintf("%s/dav/%s%s", st.BaseURL, url.PathEscape(folder.ID), escapeDAVPath(relSlash)),
+				ModifiedAt:          rec.RemoteModTime,
 			})
 		}
 	}

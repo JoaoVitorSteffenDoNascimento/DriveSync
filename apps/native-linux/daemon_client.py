@@ -486,6 +486,31 @@ class DaemonClient:
             body={"emulatorId": emulator_id, "target": target},
         )
 
+    def play_stream_item(
+        self,
+        folder_id: str,
+        relative_path: str,
+        emulator_id: str = "",
+        prefer_cloud: bool = False,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {
+            "folderId": folder_id,
+            "relativePath": relative_path,
+        }
+        if emulator_id:
+            body["emulatorId"] = emulator_id
+        if prefer_cloud:
+            body["preferCloud"] = True
+        return self.request("/api/stream/play", method="POST", body=body, timeout=120.0)
+
+    def set_stream_file_cloud_only(self, folder_id: str, relative_path: str) -> dict[str, Any]:
+        return self.request(
+            "/api/stream/cloud-only",
+            method="POST",
+            body={"folderId": folder_id, "relativePath": relative_path},
+            timeout=30.0,
+        )
+
     def clear_stream_cache(self) -> dict[str, Any]:
         return self.request("/api/stream/cache/clear", method="POST")
 

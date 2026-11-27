@@ -3,6 +3,7 @@ import {
   ArchiveRestore,
   BookOpen,
   Check,
+  Cloud,
   Copy,
   Disc,
   Download,
@@ -124,7 +125,7 @@ export const StreamPage: React.FC<StreamPageProps> = ({
   const [pin, setPin] = useState<string>(snapshot.settings.streamPin || '');
   const [cacheMaxMb, setCacheMaxMb] = useState<number>(snapshot.settings.streamCacheMaxMb || 256);
 
-  const [category, setCategory] = useState<CategoryFilter>('all');
+  const [category, setCategory] = useState<CategoryFilter>('game_iso');
   const [folderFilter, setFolderFilter] = useState<string>('');
   const [selectedEmulatorId, setSelectedEmulatorId] = useState<string>('');
   const [shareLink, setShareLink] = useState<StreamShareLink | null>(null);
@@ -348,25 +349,53 @@ export const StreamPage: React.FC<StreamPageProps> = ({
   };
 
   const handleLaunch = async (item: StreamFileItem) => {
-    const emu = emulators.find((e) => e.id === selectedEmulatorId);
-    if (!emu) {
-      setError('Selecione um emulador ou player para iniciar o arquivo.');
-      return;
-    }
-    const target =
-      emu.category === 'player'
-        ? item.streamUrl || item.localPath || ''
-        : item.localPath || item.streamUrl || '';
-    if (!target) {
-      setError('Arquivo não disponível localmente nem via URL de streaming.');
-      return;
-    }
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
+      if (typeof client.playStreamItem === 'function') {
+        const res = await client.playStreamItem({
+          folderId: item.folderId,
+          relativePath: item.relativePath,
+        });
+        setNotice(res.message || `"${item.name}" aberto com sucesso.`);
+        const st = await client.getStreamStatus();
+        setStatus(st);
+        return;
+      }
+      const emu = emulators.find((e) => e.id === selectedEmulatorId);
+      if (!emu) {
+        setError('Nenhum emulador ou player compatível foi detectado neste PC.');
+        return;
+      }
+      const target =
+        emu.category === 'player'
+          ? item.streamUrl || item.localPath || ''
+          : item.localPath || item.streamUrl || '';
+      if (!target) {
+        setError('Arquivo não disponível localmente nem via URL de streaming.');
+        return;
+      }
       await client.launchStreamEmulator(emu.id, target);
       setNotice(`${emu.name} iniciado com "${item.name}".`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleMakeCloudOnly = async (item: StreamFileItem) => {
+    if (typeof client.setStreamFileCloudOnly !== 'function') return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await client.setStreamFileCloudOnly(item.folderId, item.relativePath);
+      setNotice(
+        `"${item.name}" agora está 100% na nuvem (${formatBytes(res.freedBytes)} liberados no PC). Clique em Jogar para rodar direto do Google Drive.`,
+      );
+      await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -707,230 +736,23 @@ export const StreamPage: React.FC<StreamPageProps> = ({
 
       {activeTab === 'streaming' ? (
         <>
-          {/* Telemetria em tempo real */}
-          {status && (
-            <div className="metrics-strip">
-              <div className="metric-cell">
-                <span className="metric-label">Bytes servidos</span>
-                <span className="metric-value">{formatBytes(status.bytesServed)}</span>
-                <span className="metric-hint">{status.activeStreams} stream(s) ativo(s)</span>
-              </div>
-              <div className="metric-cell">
-                <span className="metric-label">Requisições Range 206</span>
-                <span className="metric-value">{status.rangeRequests}</span>
-                <span className="metric-hint">Leitura aleatória de ISOs e seek</span>
-              </div>
-              <div className="metric-cell">
-                <span className="metric-label">Cache Hit Rate</span>
-                <span className="metric-value">{cacheHitRate}%</span>
-                <span className="metric-hint">
-                  {status.cacheHits} hits ({status.ramCacheHits ?? 0} em RAM L1) ·{' '}
-                  {status.coalescedWaits ?? 0} dedup LAN
-                </span>
-              </div>
-              <div className="metric-cell">
-                <span className="metric-label">Latência Nuvem & Cache</span>
-                <span className="metric-value">
-                  {status.avgCloudLatencyMs ? `${status.avgCloudLatencyMs} ms` : formatBytes(status.cacheBytes)}
-                </span>
-                <span className="metric-hint">
-                  L1 RAM: {formatBytes(status.ramCacheBytes ?? 0)} · L2 Disco:{' '}
-                  {formatBytes(status.cacheBytes)} /{' '}
-                  {formatBytes(status.cacheMaxBytes || cacheMaxMb * 1024 * 1024)}
-                </span>
-              </div>
-            </div>
-          )}
-
-          {/* Controle do servidor */}
-          <form className="card" onSubmit={handleStart}>
-            <div className="page-header" style={{ marginBottom: 12 }}>
-              <div>
-                <h2 className="section-heading">Controle do Servidor HTTP / WebDAV</h2>
-                <p className="page-subtitle">
-                  Configure porta, acesso na rede local (LAN), PIN opcional e limite de disco do
-                  cache LRU.
-                </p>
-              </div>
-              <div className="row-inline">
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  disabled={busy}
-                  onClick={() => void handleClearCache()}
-                >
-                  <Trash2 size={14} /> Limpar Cache
-                </button>
-                {status?.running ? (
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-danger"
-                    disabled={busy}
-                    onClick={() => void handleStop()}
-                  >
-                    <Square size={14} /> Parar streaming
-                  </button>
-                ) : null}
-                <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
-                  <Play size={14} /> {status?.running ? 'Aplicar e reiniciar' : 'Iniciar streaming'}
-                </button>
-              </div>
-            </div>
-
-            <div className="form-grid-3">
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label" htmlFor="stream-port">
-                  Porta TCP
-                </label>
-                <input
-                  id="stream-port"
-                  type="number"
-                  min={1024}
-                  max={65535}
-                  className="input tabular-nums"
-                  value={port}
-                  onChange={(e) => setPort(Number(e.target.value) || 47832)}
-                />
-              </div>
-
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label" htmlFor="stream-cache-mb">
-                  Teto do cache LRU (MB)
-                </label>
-                <input
-                  id="stream-cache-mb"
-                  type="number"
-                  min={16}
-                  max={4096}
-                  className="input tabular-nums"
-                  value={cacheMaxMb}
-                  onChange={(e) => setCacheMaxMb(Math.max(16, Number(e.target.value) || 256))}
-                />
-              </div>
-
-              <div className="form-group" style={{ marginBottom: 0 }}>
-                <label className="form-label" htmlFor="stream-pin">
-                  PIN de acesso (opcional)
-                </label>
-                <input
-                  id="stream-pin"
-                  type="password"
-                  className="input"
-                  placeholder={status?.hasPin ? 'PIN ativo — digite para alterar' : 'Sem PIN'}
-                  value={pin}
-                  onChange={(e) => setPin(e.target.value)}
-                />
-              </div>
-            </div>
-
-            <div className="row-wrap" style={{ marginTop: 12, justifyContent: 'space-between' }}>
-              <label className="row-inline" style={{ cursor: 'pointer' }}>
-                <input
-                  type="checkbox"
-                  checked={bindLan}
-                  onChange={(e) => setBindLan(e.target.checked)}
-                />
-                <span>Expor na rede local (LAN / Tailscale) para celular, TV e PS2 OPL</span>
-              </label>
-              {status?.running && (
-                <span className="row-inline" style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
-                  <Shield size={14} />
-                  {status.hasPin ? 'Protegido por PIN' : 'Acesso aberto na rede selecionada'}
-                </span>
-              )}
-            </div>
-
-            {status?.running && (
-              <div className="panel-inset" style={{ marginTop: 14 }}>
-                <div className="row-wrap" style={{ justifyContent: 'space-between', marginBottom: 6 }}>
-                  <strong style={{ fontSize: 13 }}>Endereços ativos</strong>
-                  <span className="mono" style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                    WebDAV: {status.webdavUrl}
-                  </span>
-                </div>
-                <div style={{ display: 'grid', gap: 6 }}>
-                  <div className="command-row">
-                    <span className="command-code">{status.baseUrl}</span>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => void handleCopy('baseUrl', status.baseUrl)}
-                    >
-                      {copiedKey === 'baseUrl' ? <Check size={13} /> : <Copy size={13} />}
-                      {copiedKey === 'baseUrl' ? 'Copiado' : 'Copiar'}
-                    </button>
-                  </div>
-                  {(status.lanUrls ?? []).map((url) => (
-                    <div key={url} className="command-row">
-                      <span className="command-code">{url}</span>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        onClick={() => void handleCopy(url, url)}
-                      >
-                        {copiedKey === url ? <Check size={13} /> : <Copy size={13} />}
-                        {copiedKey === url ? 'Copiado' : 'Copiar LAN'}
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </form>
-
-          {/* Painel de montagem WebDAV */}
-          {mountEntries.length > 0 && (
-            <div className="card">
-              <div className="row-inline" style={{ marginBottom: 10 }}>
-                <HardDrive size={18} color="var(--primary)" />
-                <h2 className="section-heading" style={{ margin: 0 }}>
-                  Montagem como Disco de Rede (WebDAV)
-                </h2>
-              </div>
-              <p className="page-subtitle" style={{ marginBottom: 12 }}>
-                Monte as pastas do DriveSync como unidade local para abrir ISOs diretamente no PCSX2,
-                DuckStation, Dolphin ou gerenciador de arquivos.
-              </p>
-              <div style={{ display: 'grid', gap: 10 }}>
-                {mountEntries.map((entry) => (
-                  <div key={entry.key}>
-                    <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 4 }}>
-                      {entry.label}
-                    </div>
-                    <div className="command-row">
-                      <code className="command-code">{entry.value}</code>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        onClick={() => void handleCopy(entry.key, entry.value)}
-                      >
-                        {copiedKey === entry.key ? <Check size={13} /> : <Copy size={13} />}
-                        {copiedKey === entry.key ? 'Copiado' : 'Copiar'}
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Catálogo de arquivos para streaming */}
+          {/* 1. Biblioteca de Jogos em 1 clique — direto no topo, sem configuração manual */}
           <div className="card">
             <div className="page-header" style={{ marginBottom: 12 }}>
               <div>
                 <h2 className="section-heading tabular-nums">
-                  Catálogo de Streaming ({files.length})
+                  Biblioteca de Jogos ({files.length})
                 </h2>
                 <p className="page-subtitle">
-                  Pré-aqueça o cabeçalho de 2 MiB para boot rápido, abra no emulador/player ou gere
-                  um link com QR Code para a LAN.
+                  Clique em qualquer jogo para abrir direto — inclusive 100% na nuvem, sem precisar
+                  configurar nada.
                 </p>
               </div>
               <div className="row-wrap">
                 <select
                   aria-label="Filtrar por pasta"
                   className="select"
-                  style={{ width: 'auto', minWidth: 160 }}
+                  style={{ width: 'auto', minWidth: 170 }}
                   value={folderFilter}
                   onChange={(e) => setFolderFilter(e.target.value)}
                 >
@@ -941,31 +763,16 @@ export const StreamPage: React.FC<StreamPageProps> = ({
                     </option>
                   ))}
                 </select>
-                {runnableEmulators.length > 0 && (
-                  <select
-                    aria-label="Emulador ou player padrão"
-                    className="select"
-                    style={{ width: 'auto', minWidth: 190 }}
-                    value={selectedEmulatorId}
-                    onChange={(e) => setSelectedEmulatorId(e.target.value)}
-                  >
-                    {runnableEmulators.map((emu) => (
-                      <option key={emu.id} value={emu.id}>
-                        {emu.name} {emu.installed ? '(instalado)' : '(não detectado)'}
-                      </option>
-                    ))}
-                  </select>
-                )}
               </div>
             </div>
 
             <div className="subtabs" role="tablist" aria-label="Filtro de categoria de streaming">
               {(
                 [
-                  { id: 'all', label: 'Todos', icon: <Radio size={14} /> },
-                  { id: 'game_iso', label: 'Jogos / ISOs', icon: <Gamepad2 size={14} /> },
+                  { id: 'game_iso', label: 'Jogos', icon: <Gamepad2 size={14} /> },
                   { id: 'video', label: 'Vídeos', icon: <Film size={14} /> },
                   { id: 'audio', label: 'Áudio', icon: <Music size={14} /> },
+                  { id: 'all', label: 'Tudo', icon: <Radio size={14} /> },
                 ] as Array<{ id: CategoryFilter; label: string; icon: React.ReactNode }>
               ).map((item) => (
                 <button
@@ -1026,124 +833,387 @@ export const StreamPage: React.FC<StreamPageProps> = ({
             )}
 
             {loading ? (
-              <div className="empty-state">Carregando catálogo de streaming...</div>
+              <div className="empty-state">Carregando biblioteca...</div>
             ) : files.length === 0 ? (
               <div className="empty-state">
-                Nenhum arquivo encontrado para este filtro. Conecte uma pasta com ISOs, vídeos ou
-                áudios para transmitir pela rede.
+                Nenhum jogo encontrado neste filtro. Adicione jogos em uma pasta sincronizada ou
+                mude o filtro acima.
               </div>
             ) : (
-              <div style={{ maxHeight: 380, overflowY: 'auto' }}>
-                {files.map((item) => (
-                  <div key={`${item.folderId}:${item.relativePath}`} className="list-row">
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      <div className="row-wrap" style={{ gap: 6 }}>
-                        <Disc size={15} color="var(--primary)" />
-                        <strong style={{ wordBreak: 'break-word' }}>{item.name}</strong>
-                        <span className="badge badge-muted">{categoryLabel(item.category)}</span>
-                        <span className="badge badge-muted tabular-nums">
-                          {formatBytes(item.sizeBytes)}
-                        </span>
-                        {item.localAvailable && <span className="badge badge-ok">Local</span>}
-                        {item.cloudAvailable && <span className="badge badge-syncing">Nuvem</span>}
-                      </div>
-                      <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 3 }}>
-                        {item.folderName} / {item.relativePath}
-                      </div>
-                    </div>
-
-                    <div className="row-wrap">
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        disabled={busy}
-                        title="Pré-carrega os primeiros 2 MiB no cache LRU"
-                        onClick={() => void handlePrefetch(item)}
-                      >
-                        <Zap size={13} /> Pré-aquecer 2 MiB
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-primary"
-                        disabled={busy || !selectedEmulatorId}
+              <div style={{ maxHeight: 420, overflowY: 'auto' }}>
+                {files.map((item) => {
+                  const isCloudOnly = !item.localAvailable && item.cloudAvailable;
+                  const isBoth = item.localAvailable && item.cloudAvailable;
+                  const playLabel =
+                    item.category === 'game_iso'
+                      ? 'Jogar'
+                      : item.category === 'video'
+                        ? 'Assistir'
+                        : item.category === 'audio'
+                          ? 'Ouvir'
+                          : 'Abrir';
+                  return (
+                    <div key={`${item.folderId}:${item.relativePath}`} className="list-row">
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        style={{ minWidth: 0, flex: 1, cursor: 'pointer' }}
                         onClick={() => void handleLaunch(item)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            void handleLaunch(item);
+                          }
+                        }}
                       >
-                        <Play size={13} /> Rodar
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        disabled={busy}
-                        onClick={() => void handleShareLan(item)}
-                      >
-                        <Link2 size={13} /> Compartilhar LAN
-                      </button>
+                        <div className="row-wrap" style={{ gap: 6 }}>
+                          <Disc size={15} color="var(--primary)" />
+                          <strong style={{ wordBreak: 'break-word' }}>{item.name}</strong>
+                          <span className="badge badge-muted">
+                            {item.platformLabel || categoryLabel(item.category)}
+                          </span>
+                          <span className="badge badge-muted tabular-nums">
+                            {formatBytes(item.sizeBytes)}
+                          </span>
+                          {isCloudOnly && <span className="badge badge-syncing">100% Nuvem</span>}
+                          {isBoth && <span className="badge badge-ok">Local + Nuvem</span>}
+                          {item.localAvailable && !item.cloudAvailable && (
+                            <span className="badge badge-ok">Local</span>
+                          )}
+                        </div>
+                        <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 3 }}>
+                          Pasta: {item.folderName}
+                          {item.recommendedEmulator
+                            ? ` · Abre com ${item.recommendedEmulator.split(' (')[0]}`
+                            : ''}
+                        </div>
+                      </div>
+
+                      <div className="row-wrap">
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          disabled={busy}
+                          onClick={() => void handleLaunch(item)}
+                        >
+                          <Play size={13} /> {playLabel}
+                        </button>
+                        {isBoth && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={busy}
+                            title="Remove apenas a cópia local e mantém 100% no Google Drive"
+                            onClick={() => void handleMakeCloudOnly(item)}
+                          >
+                            <Cloud size={13} /> Só Nuvem
+                          </button>
+                        )}
+                        {item.localAvailable && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={busy}
+                            onClick={() => void handleShareLan(item)}
+                          >
+                            <Link2 size={13} /> Compartilhar LAN
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
 
-          {/* Emuladores, Players & Guia PS2/OPL */}
-          <div className="card">
-            <div className="row-inline" style={{ marginBottom: 10 }}>
-              <Gamepad2 size={18} color="var(--primary)" />
-              <h2 className="section-heading" style={{ margin: 0 }}>
-                Emuladores, Players & Guia PS2 / OPL na LAN
-              </h2>
-            </div>
+          {/* 2. Configurações avançadas recolhidas por padrão (Servidor LAN, WebDAV, Cache e Emuladores) */}
+          <details className="card">
+            <summary
+              style={{
+                cursor: 'pointer',
+                fontWeight: 600,
+                fontSize: 14,
+                userSelect: 'none',
+              }}
+            >
+              Configurações avançadas — Servidor LAN, WebDAV, Cache e Emuladores
+            </summary>
 
-            {status?.mountCommands?.pcsx2_guide && (
-              <div className="panel-inset" style={{ marginBottom: 12, fontSize: 13 }}>
-                <div style={{ fontWeight: 600, marginBottom: 4 }}>Guia rápido PCSX2 & PS2 OPL</div>
-                <div style={{ color: 'var(--text-muted)' }}>{status.mountCommands.pcsx2_guide}</div>
-                {status.mountCommands.ps2_opl_lan && (
-                  <div style={{ color: 'var(--text-muted)', marginTop: 6 }}>
-                    {status.mountCommands.ps2_opl_lan}
+            <div style={{ marginTop: 14, display: 'grid', gap: 14 }}>
+              {/* Telemetria em tempo real */}
+              {status && (
+                <div className="metrics-strip">
+                  <div className="metric-cell">
+                    <span className="metric-label">Bytes servidos</span>
+                    <span className="metric-value">{formatBytes(status.bytesServed)}</span>
+                    <span className="metric-hint">{status.activeStreams} stream(s) ativo(s)</span>
                   </div>
-                )}
-              </div>
-            )}
+                  <div className="metric-cell">
+                    <span className="metric-label">Requisições Range 206</span>
+                    <span className="metric-value">{status.rangeRequests}</span>
+                    <span className="metric-hint">Leitura aleatória de ISOs e seek</span>
+                  </div>
+                  <div className="metric-cell">
+                    <span className="metric-label">Cache Hit Rate</span>
+                    <span className="metric-value">{cacheHitRate}%</span>
+                    <span className="metric-hint">
+                      {status.cacheHits} hits ({status.ramCacheHits ?? 0} em RAM L1) ·{' '}
+                      {status.coalescedWaits ?? 0} dedup LAN
+                    </span>
+                  </div>
+                  <div className="metric-cell">
+                    <span className="metric-label">Latência Nuvem & Cache</span>
+                    <span className="metric-value">
+                      {status.avgCloudLatencyMs
+                        ? `${status.avgCloudLatencyMs} ms`
+                        : formatBytes(status.cacheBytes)}
+                    </span>
+                    <span className="metric-hint">
+                      L1 RAM: {formatBytes(status.ramCacheBytes ?? 0)} · L2 Disco:{' '}
+                      {formatBytes(status.cacheBytes)} /{' '}
+                      {formatBytes(status.cacheMaxBytes || cacheMaxMb * 1024 * 1024)}
+                    </span>
+                  </div>
+                </div>
+              )}
 
-            <div>
-              {emulators.map((emu) => (
-                <div key={emu.id} className="list-row" style={{ alignItems: 'flex-start' }}>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div className="row-wrap" style={{ gap: 8 }}>
-                      <Terminal
-                        size={15}
-                        color={emu.installed ? 'var(--success)' : 'var(--text-muted)'}
-                      />
-                      <strong>{emu.name}</strong>
-                      <span className={`badge ${emu.installed ? 'badge-ok' : 'badge-muted'}`}>
-                        {emu.installed ? 'Detectado' : 'Não instalado'}
+              {/* Controle do servidor */}
+              <form className="panel-inset" onSubmit={handleStart}>
+                <div className="page-header" style={{ marginBottom: 12 }}>
+                  <div>
+                    <h2 className="section-heading">Controle do Servidor HTTP / WebDAV</h2>
+                    <p className="page-subtitle">
+                      Configure porta, acesso na rede local (LAN), PIN opcional e limite de disco do
+                      cache LRU.
+                    </p>
+                  </div>
+                  <div className="row-inline">
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={busy}
+                      onClick={() => void handleClearCache()}
+                    >
+                      <Trash2 size={14} /> Limpar Cache
+                    </button>
+                    {status?.running ? (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-danger"
+                        disabled={busy}
+                        onClick={() => void handleStop()}
+                      >
+                        <Square size={14} /> Parar streaming
+                      </button>
+                    ) : null}
+                    <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>
+                      <Play size={14} />{' '}
+                      {status?.running ? 'Aplicar e reiniciar' : 'Iniciar streaming'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="form-grid-3">
+                  <div className="form-group" style={{ marginBottom: 0 }}>
+                    <label className="form-label" htmlFor="stream-port">
+                      Porta TCP
+                    </label>
+                    <input
+                      id="stream-port"
+                      type="number"
+                      min={1024}
+                      max={65535}
+                      className="input tabular-nums"
+                      value={port}
+                      onChange={(e) => setPort(Number(e.target.value) || 47832)}
+                    />
+                  </div>
+
+                  <div className="form-group" style={{ marginBottom: 0 }}>
+                    <label className="form-label" htmlFor="stream-cache-mb">
+                      Teto do cache LRU (MB)
+                    </label>
+                    <input
+                      id="stream-cache-mb"
+                      type="number"
+                      min={16}
+                      max={4096}
+                      className="input tabular-nums"
+                      value={cacheMaxMb}
+                      onChange={(e) => setCacheMaxMb(Math.max(16, Number(e.target.value) || 256))}
+                    />
+                  </div>
+
+                  <div className="form-group" style={{ marginBottom: 0 }}>
+                    <label className="form-label" htmlFor="stream-pin">
+                      PIN de acesso (opcional)
+                    </label>
+                    <input
+                      id="stream-pin"
+                      type="password"
+                      className="input"
+                      placeholder={status?.hasPin ? 'PIN ativo — digite para alterar' : 'Sem PIN'}
+                      value={pin}
+                      onChange={(e) => setPin(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div className="row-wrap" style={{ marginTop: 12, justifyContent: 'space-between' }}>
+                  <label className="row-inline" style={{ cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={bindLan}
+                      onChange={(e) => setBindLan(e.target.checked)}
+                    />
+                    <span>Expor na rede local (LAN / Tailscale) para celular, TV e PS2 OPL</span>
+                  </label>
+                  {status?.running && (
+                    <span className="row-inline" style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
+                      <Shield size={14} />
+                      {status.hasPin ? 'Protegido por PIN' : 'Acesso aberto na rede selecionada'}
+                    </span>
+                  )}
+                </div>
+
+                {status?.running && (
+                  <div style={{ marginTop: 14 }}>
+                    <div className="row-wrap" style={{ justifyContent: 'space-between', marginBottom: 6 }}>
+                      <strong style={{ fontSize: 13 }}>Endereços ativos</strong>
+                      <span className="mono" style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                        WebDAV: {status.webdavUrl}
                       </span>
-                      <span className="badge badge-muted">{emu.extensions.join(', ')}</span>
                     </div>
-                    {emu.guide && (
-                      <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 4 }}>
-                        {emu.guide}
-                      </div>
-                    )}
-                    {emu.sampleCommand && (
-                      <div className="command-row" style={{ marginTop: 6 }}>
-                        <code className="command-code">{emu.sampleCommand}</code>
+                    <div style={{ display: 'grid', gap: 6 }}>
+                      <div className="command-row">
+                        <span className="command-code">{status.baseUrl}</span>
                         <button
                           type="button"
                           className="btn btn-sm"
-                          onClick={() => void handleCopy(`emu-${emu.id}`, emu.sampleCommand!)}
+                          onClick={() => void handleCopy('baseUrl', status.baseUrl)}
                         >
-                          {copiedKey === `emu-${emu.id}` ? <Check size={13} /> : <Copy size={13} />}
-                          {copiedKey === `emu-${emu.id}` ? 'Copiado' : 'Copiar'}
+                          {copiedKey === 'baseUrl' ? <Check size={13} /> : <Copy size={13} />}
+                          {copiedKey === 'baseUrl' ? 'Copiado' : 'Copiar'}
                         </button>
+                      </div>
+                      {(status.lanUrls ?? []).map((url) => (
+                        <div key={url} className="command-row">
+                          <span className="command-code">{url}</span>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => void handleCopy(url, url)}
+                          >
+                            {copiedKey === url ? <Check size={13} /> : <Copy size={13} />}
+                            {copiedKey === url ? 'Copiado' : 'Copiar LAN'}
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </form>
+
+              {/* Painel de montagem WebDAV */}
+              {mountEntries.length > 0 && (
+                <div className="panel-inset">
+                  <div className="row-inline" style={{ marginBottom: 10 }}>
+                    <HardDrive size={18} color="var(--primary)" />
+                    <h2 className="section-heading" style={{ margin: 0 }}>
+                      Montagem como Disco de Rede (WebDAV)
+                    </h2>
+                  </div>
+                  <p className="page-subtitle" style={{ marginBottom: 12 }}>
+                    Comandos manuais opcionais para montar as pastas do DriveSync como unidade de
+                    rede em outro dispositivo.
+                  </p>
+                  <div style={{ display: 'grid', gap: 10 }}>
+                    {mountEntries.map((entry) => (
+                      <div key={entry.key}>
+                        <div style={{ fontSize: 12.5, fontWeight: 600, marginBottom: 4 }}>
+                          {entry.label}
+                        </div>
+                        <div className="command-row">
+                          <code className="command-code">{entry.value}</code>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => void handleCopy(entry.key, entry.value)}
+                          >
+                            {copiedKey === entry.key ? <Check size={13} /> : <Copy size={13} />}
+                            {copiedKey === entry.key ? 'Copiado' : 'Copiar'}
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Emuladores, Players & Guia PS2/OPL */}
+              <div className="panel-inset">
+                <div className="row-inline" style={{ marginBottom: 10 }}>
+                  <Gamepad2 size={18} color="var(--primary)" />
+                  <h2 className="section-heading" style={{ margin: 0 }}>
+                    Emuladores, Players & Guia PS2 / OPL na LAN
+                  </h2>
+                </div>
+
+                {status?.mountCommands?.pcsx2_guide && (
+                  <div style={{ marginBottom: 12, fontSize: 13 }}>
+                    <div style={{ fontWeight: 600, marginBottom: 4 }}>Guia rápido PCSX2 & PS2 OPL</div>
+                    <div style={{ color: 'var(--text-muted)' }}>
+                      {status.mountCommands.pcsx2_guide}
+                    </div>
+                    {status.mountCommands.ps2_opl_lan && (
+                      <div style={{ color: 'var(--text-muted)', marginTop: 6 }}>
+                        {status.mountCommands.ps2_opl_lan}
                       </div>
                     )}
                   </div>
+                )}
+
+                <div>
+                  {emulators.map((emu) => (
+                    <div key={emu.id} className="list-row" style={{ alignItems: 'flex-start' }}>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div className="row-wrap" style={{ gap: 8 }}>
+                          <Terminal
+                            size={15}
+                            color={emu.installed ? 'var(--success)' : 'var(--text-muted)'}
+                          />
+                          <strong>{emu.name}</strong>
+                          <span className={`badge ${emu.installed ? 'badge-ok' : 'badge-muted'}`}>
+                            {emu.installed ? 'Detectado' : 'Não instalado'}
+                          </span>
+                          <span className="badge badge-muted">{emu.extensions.join(', ')}</span>
+                        </div>
+                        {emu.guide && (
+                          <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 4 }}>
+                            {emu.guide}
+                          </div>
+                        )}
+                        {emu.sampleCommand && (
+                          <div className="command-row" style={{ marginTop: 6 }}>
+                            <code className="command-code">{emu.sampleCommand}</code>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              onClick={() => void handleCopy(`emu-${emu.id}`, emu.sampleCommand!)}
+                            >
+                              {copiedKey === `emu-${emu.id}` ? <Check size={13} /> : <Copy size={13} />}
+                              {copiedKey === `emu-${emu.id}` ? 'Copiado' : 'Copiar'}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ))}
                 </div>
-              ))}
+              </div>
             </div>
-          </div>
+          </details>
         </>
       ) : (
         /* Aba Gamer Live, Saves & Pendrive */

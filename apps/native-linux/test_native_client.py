@@ -290,6 +290,8 @@ class NativeClientTests(unittest.TestCase):
         self.assertIn("<svg", link["qrSvg"])
         self.client.list_stream_emulators()
         self.client.launch_stream_emulator("pcsx2", "/tmp/gt4.iso")
+        self.client.play_stream_item("f1", "Biblioteca/GBA/Celeste.gba")
+        self.client.set_stream_file_cloud_only("f1", "Biblioteca/GBA/Celeste.gba")
         self.client.clear_stream_cache()
         self.client.stop_stream()
 
@@ -302,6 +304,8 @@ class NativeClientTests(unittest.TestCase):
             ("POST", "/api/stream/share-link"),
             ("GET", "/api/stream/emulators"),
             ("POST", "/api/stream/launch"),
+            ("POST", "/api/stream/play"),
+            ("POST", "/api/stream/cloud-only"),
             ("POST", "/api/stream/cache/clear"),
             ("POST", "/api/stream/stop"),
         ]:
