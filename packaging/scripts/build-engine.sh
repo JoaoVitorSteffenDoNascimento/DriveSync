@@ -37,14 +37,63 @@ build_target() {
   local os_subdir="linux"
   if [[ "$goos" == "windows" ]]; then
     os_subdir="win"
+  elif [[ "$goos" == "darwin" ]]; then
+    os_subdir="mac"
   fi
   mkdir -p "$OUT_DESKTOP_BIN/$os_subdir"
 
   # Copia o binário esperado para o empacotamento atual em apps/desktop/resources/bin/<os>
   cp "$OUT_ENGINE_BIN/${goos}-${goarch}-${bin_name}" "$OUT_DESKTOP_BIN/$os_subdir/$bin_name"
-  cp "$OUT_ENGINE_BIN/${goos}-${goarch}-${bin_name}" "$OUT_ENGINE_BIN/$bin_name"
+  if [[ "$goos" == "darwin" ]]; then
+    local mac_arch_dir="mac-arm64"
+    if [[ "$goarch" == "amd64" ]]; then
+      mac_arch_dir="mac-x64"
+    fi
+    mkdir -p "$OUT_DESKTOP_BIN/$mac_arch_dir"
+    cp "$OUT_ENGINE_BIN/${goos}-${goarch}-${bin_name}" "$OUT_DESKTOP_BIN/$mac_arch_dir/$bin_name"
+    chmod +x "$OUT_DESKTOP_BIN/$mac_arch_dir/$bin_name"
+  fi
+
+  local host_os host_arch
+  host_os="$(go env GOOS)"
+  host_arch="$(go env GOARCH)"
+  if [[ "$TARGET" != "all" ]] || [[ "$goos" == "$host_os" && "$goarch" == "$host_arch" ]]; then
+    cp "$OUT_ENGINE_BIN/${goos}-${goarch}-${bin_name}" "$OUT_ENGINE_BIN/$bin_name"
+    if [[ "$goos" != "windows" ]]; then
+      chmod +x "$OUT_ENGINE_BIN/$bin_name"
+    fi
+  fi
+
   if [[ "$goos" != "windows" ]]; then
-    chmod +x "$OUT_DESKTOP_BIN/$os_subdir/$bin_name" "$OUT_ENGINE_BIN/$bin_name"
+    chmod +x "$OUT_DESKTOP_BIN/$os_subdir/$bin_name"
+  fi
+}
+
+finalize_macos_default_bin() {
+  local arm_bin="$OUT_DESKTOP_BIN/mac-arm64/drivesyncd"
+  local x64_bin="$OUT_DESKTOP_BIN/mac-x64/drivesyncd"
+  local default_bin="$OUT_DESKTOP_BIN/mac/drivesyncd"
+  mkdir -p "$OUT_DESKTOP_BIN/mac"
+
+  if [[ -f "$arm_bin" && -f "$x64_bin" ]] && command -v lipo >/dev/null 2>&1; then
+    echo "[build-engine] Gerando binário universal macOS (arm64 + x86_64) via lipo"
+    lipo -create -output "$default_bin" "$arm_bin" "$x64_bin"
+    chmod +x "$default_bin"
+    return
+  fi
+
+  local host_os host_arch
+  host_os="$(go env GOOS)"
+  host_arch="$(go env GOARCH)"
+  if [[ "$host_os" == "darwin" && "$host_arch" == "amd64" && -f "$x64_bin" ]]; then
+    cp "$x64_bin" "$default_bin"
+  elif [[ -f "$arm_bin" ]]; then
+    cp "$arm_bin" "$default_bin"
+  elif [[ -f "$x64_bin" ]]; then
+    cp "$x64_bin" "$default_bin"
+  fi
+  if [[ -f "$default_bin" ]]; then
+    chmod +x "$default_bin"
   fi
 }
 
@@ -63,12 +112,26 @@ case "$TARGET" in
   windows)
     build_target windows amd64
     ;;
+  darwin-arm64)
+    build_target darwin arm64
+    ;;
+  darwin-amd64)
+    build_target darwin amd64
+    ;;
+  macos)
+    build_target darwin arm64
+    build_target darwin amd64
+    finalize_macos_default_bin
+    ;;
   all)
     build_target linux amd64
     build_target windows amd64
+    build_target darwin arm64
+    build_target darwin amd64
+    finalize_macos_default_bin
     ;;
   *)
-    echo "Uso: $0 [current|linux|linux-arm64|windows|all]" >&2
+    echo "Uso: $0 [current|linux|linux-arm64|windows|darwin-arm64|darwin-amd64|macos|all]" >&2
     exit 2
     ;;
 esac

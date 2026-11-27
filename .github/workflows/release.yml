@@ -65,7 +65,7 @@ jobs:
             apps/desktop/release/*.pacman
 
   build-windows:
-    name: Windows Installers (.exe & .msi)
+    name: Windows Installers & Portable (.exe, .msi)
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -94,7 +94,7 @@ jobs:
           DRIVESYNC_GOOGLE_CLIENT_SECRET: ${{ secrets.DRIVESYNC_GOOGLE_CLIENT_SECRET }}
         run: bash packaging/scripts/build-engine.sh windows
 
-      - name: Build Windows NSIS & MSI installers
+      - name: Build Windows NSIS, MSI & Portable packages
         shell: bash
         run: |
           npm run build --workspace=@drivesync/shared
@@ -102,13 +102,59 @@ jobs:
           cd apps/desktop
           npx electron-builder --config electron-builder.yml --win --publish never
 
-      - name: Upload Windows installers
+      - name: Upload Windows installers & portable
         uses: actions/upload-artifact@v4
         with:
           name: installers-windows
           path: |
             apps/desktop/release/*.exe
             apps/desktop/release/*.msi
+
+  build-macos:
+    name: macOS Installers (.dmg & .zip — Apple Silicon + Intel)
+    runs-on: macos-14
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/engine/go.mod
+          cache: true
+          cache-dependency-path: apps/engine/go.sum
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build Go engine for macOS (arm64 + amd64 universal)
+        env:
+          DRIVESYNC_GOOGLE_CLIENT_ID: ${{ secrets.DRIVESYNC_GOOGLE_CLIENT_ID }}
+          DRIVESYNC_GOOGLE_CLIENT_SECRET: ${{ secrets.DRIVESYNC_GOOGLE_CLIENT_SECRET }}
+        run: bash packaging/scripts/build-engine.sh macos
+
+      - name: Build macOS DMG & ZIP installers
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
+          npm run build --workspace=@drivesync/shared
+          npm run build --workspace=@drivesync/desktop
+          cd apps/desktop
+          npx electron-builder --config electron-builder.yml --mac --arm64 --x64 --publish never
+
+      - name: Upload macOS installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: installers-macos
+          path: |
+            apps/desktop/release/*.dmg
+            apps/desktop/release/*.zip
 
   build-android:
     name: Android APK (DriveSync-Android.apk)
@@ -167,7 +213,7 @@ jobs:
 
   publish-release:
     name: Publicar GitHub Release
-    needs: [build-linux, build-windows, build-android]
+    needs: [build-linux, build-windows, build-macos, build-android]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -194,6 +240,12 @@ jobs:
         run: |
           mkdir -p upload-assets
           find dist-release -type f -exec cp -v {} upload-assets/ \;
+          (
+            cd upload-assets
+            sha256sum * > /tmp/SHA256SUMS.txt
+            mv /tmp/SHA256SUMS.txt SHA256SUMS.txt
+          )
+          cat upload-assets/SHA256SUMS.txt
           ls -la upload-assets
 
       - name: Publish GitHub Release

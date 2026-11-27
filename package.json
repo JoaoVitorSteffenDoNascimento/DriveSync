@@ -1,6 +1,6 @@
 {
   "name": "drivesync-monorepo",
-  "version": "0.6.0",
+  "version": "0.8.0",
   "private": true,
   "description": "DriveSync — Sincronização simples multiplataforma com Google Drive, modo Master, filtro de remetentes e trava de 4 GB",
   "workspaces": [
@@ -10,6 +10,7 @@
   ],
   "scripts": {
     "build:engine": "bash packaging/scripts/build-engine.sh",
+    "build:engine:mac": "bash packaging/scripts/build-engine.sh macos",
     "dev": "npm run dev --workspace=@drivesync/desktop",
     "dev:mobile": "npm run dev --workspace=@drivesync/mobile",
     "build": "npm run build --workspace=@drivesync/shared && npm run build --workspace=@drivesync/desktop && npm run build --workspace=@drivesync/mobile",
@@ -24,7 +25,9 @@
     "version:check": "node packaging/scripts/bump-version.mjs --check",
     "pack:linux": "bash packaging/scripts/build-engine.sh current && npm run build --workspace=@drivesync/shared && npm run pack:linux --workspace=@drivesync/desktop",
     "pack:win": "bash packaging/scripts/build-engine.sh windows && npm run build --workspace=@drivesync/shared && npm run pack:win --workspace=@drivesync/desktop",
+    "pack:mac": "bash packaging/scripts/build-engine.sh macos && npm run build --workspace=@drivesync/shared && npm run build --workspace=@drivesync/desktop && (cd apps/desktop && npx electron-builder --config electron-builder.yml --mac --arm64 --x64)",
     "install:linux": "bash packaging/scripts/install-local-linux.sh",
+    "install:macos": "bash packaging/scripts/install-local-macos.sh",
     "uninstall:linux": "bash packaging/scripts/uninstall-local-linux.sh"
   },
   "allowScripts": {

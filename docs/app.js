@@ -2,66 +2,165 @@ const REPO_OWNER = 'JoaoVitorSteffenDoNascimento';
 const REPO_NAME = 'DriveSync';
 const LATEST_DOWNLOAD_BASE = `https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/latest/download`;
 const LATEST_RELEASE_API = `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases/latest`;
-const CACHE_KEY = 'drivesync_release_cache_v3';
+const CACHE_KEY = 'drivesync_release_cache_v5';
 
 const PLATFORM_ASSETS = {
   'win-exe': {
     platform: 'windows',
+    cardKey: 'windows',
     filename: 'DriveSync-Setup-Windows-x64.exe',
     heroLabel: 'Baixar para Windows (.exe)',
-    hint: 'Windows 10/11 (x64) • Download direto do instalador .exe',
-    baseLabel: 'x64 • Instalador .exe',
-    match: (name) => /\.exe$/i.test(name),
+    bannerTitle: 'Recomendado para o seu dispositivo: Windows 10/11 (x64)',
+    bannerDesc: 'Instalador oficial NSIS ou Edição Portátil sem instalador e sem admin.',
+    hint: 'Detectado: Windows 10/11 x64 (Instalador .exe)',
+    baseLabel: 'x64 | Instalador .exe e Portátil .exe',
+    match: (name) => /setup.*\.exe$/i.test(name) || (/\.exe$/i.test(name) && !/portable/i.test(name)),
+  },
+  'win-portable': {
+    platform: 'windows',
+    cardKey: 'windows',
+    filename: 'DriveSync-Portable-Windows-x64.exe',
+    match: (name) => /portable.*\.exe$/i.test(name),
   },
   'win-msi': {
     platform: 'windows',
+    cardKey: 'windows',
     filename: 'DriveSync-Windows-x64.msi',
     match: (name) => /\.msi$/i.test(name),
   },
+  'mac-arm64-dmg': {
+    platform: 'macos-arm64',
+    cardKey: 'macos',
+    filename: 'DriveSync-macOS-arm64.dmg',
+    heroLabel: 'Baixar para macOS Apple Silicon (.dmg)',
+    bannerTitle: 'Recomendado para o seu dispositivo: macOS Apple Silicon (M1–M4)',
+    bannerDesc: 'Build nativo ARM64 em imagem .dmg com integração ao Finder e WebDAV.',
+    hint: 'Detectado: macOS Apple Silicon (ARM64 .dmg)',
+    baseLabel: 'ARM64 | Apple Silicon .dmg',
+    match: (name) => /arm64.*\.dmg$/i.test(name) || /apple.*silicon.*\.dmg$/i.test(name),
+  },
+  'mac-x64-dmg': {
+    platform: 'macos-x64',
+    cardKey: 'macos',
+    filename: 'DriveSync-macOS-x64.dmg',
+    heroLabel: 'Baixar para macOS Intel (.dmg)',
+    bannerTitle: 'Recomendado para o seu dispositivo: macOS Intel (x64)',
+    bannerDesc: 'Build dedicado para Macs com processador Intel em imagem .dmg.',
+    hint: 'Detectado: macOS Intel (x64 .dmg)',
+    baseLabel: 'x64 | Mac Intel .dmg',
+    match: (name) => /(x64|x86_64|intel).*\.dmg$/i.test(name),
+  },
+  'mac-arm64-zip': {
+    platform: 'macos-arm64',
+    cardKey: 'macos',
+    filename: 'DriveSync-macOS-arm64.zip',
+    match: (name) => /mac.*arm64.*\.zip$/i.test(name),
+  },
+  'mac-x64-zip': {
+    platform: 'macos-x64',
+    cardKey: 'macos',
+    filename: 'DriveSync-macOS-x64.zip',
+    match: (name) => /mac.*(x64|x86_64|intel).*\.zip$/i.test(name),
+  },
   'linux-appimage': {
     platform: 'linux',
+    cardKey: 'linux',
     filename: 'DriveSync-Linux-x64.AppImage',
     heroLabel: 'Baixar para Linux (.AppImage)',
-    hint: 'Linux (x86_64) • Download direto do AppImage universal',
-    baseLabel: 'x86_64 • AppImage universal',
+    bannerTitle: 'Recomendado para o seu dispositivo: Linux (x86_64)',
+    bannerDesc: 'AppImage universal, além de pacotes .deb, .rpm, .pacman e Modo Nativo GTK3.',
+    hint: 'Detectado: Linux x86_64 (AppImage universal)',
+    baseLabel: 'x86_64 | AppImage universal',
     match: (name) => /\.AppImage$/i.test(name),
   },
   'linux-deb': {
     platform: 'linux',
+    cardKey: 'linux',
     filename: 'DriveSync-Linux-x64.deb',
     match: (name) => /\.deb$/i.test(name),
   },
   'linux-rpm': {
     platform: 'linux',
+    cardKey: 'linux',
     filename: 'DriveSync-Linux-x64.rpm',
     match: (name) => /\.rpm$/i.test(name),
   },
   'linux-pacman': {
     platform: 'linux',
+    cardKey: 'linux',
     filename: 'DriveSync-Linux-x64.pacman',
     match: (name) => /\.pacman$/i.test(name),
   },
   'android-apk': {
     platform: 'android',
+    cardKey: 'android',
     filename: 'DriveSync-Android.apk',
     heroLabel: 'Baixar APK para Android',
-    hint: 'Android 7+ • Download direto do APK assinado',
-    baseLabel: 'Android 7+ • APK assinado',
+    bannerTitle: 'Recomendado para o seu dispositivo: Android 7 ou superior',
+    bannerDesc: 'Aplicativo nativo com SAF, WorkManager em Wi-Fi e entrada rápida por código.',
+    hint: 'Detectado: Android 7+ (APK oficial)',
+    baseLabel: 'Android 7+ | Aplicativo .apk',
     match: (name) => /\.apk$/i.test(name),
   },
 };
 
+function guessMacArchSync() {
+  try {
+    const canvas = document.createElement('canvas');
+    const gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
+    if (gl) {
+      const ext = gl.getExtension('WEBGL_debug_renderer_info');
+      if (ext) {
+        const renderer = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '');
+        if (/apple/i.test(renderer) && !/intel/i.test(renderer)) {
+          return 'macos-arm64';
+        }
+        if (/intel|amd|radeon|nvidia/i.test(renderer)) {
+          return 'macos-x64';
+        }
+      }
+    }
+  } catch {
+    // Fallback below when WebGL probing is unavailable
+  }
+  return 'macos-arm64';
+}
+
 function detectOS() {
   const ua = (navigator.userAgent || '').toLowerCase();
+  const platform = (navigator.platform || '').toLowerCase();
+
   if (ua.includes('android')) return 'android';
-  if (ua.includes('win')) return 'windows';
-  if (ua.includes('linux') || ua.includes('x11')) return 'linux';
+  if (ua.includes('mac os') || platform.includes('mac')) {
+    return guessMacArchSync();
+  }
+  if (ua.includes('win') || platform.includes('win')) return 'windows';
+  if (ua.includes('linux') || ua.includes('x11') || platform.includes('linux')) return 'linux';
   return 'windows';
+}
+
+async function refineMacArchAsync(initialOS, onDetected) {
+  if (!initialOS.startsWith('macos')) return;
+  const uaData = navigator.userAgentData;
+  if (!uaData || typeof uaData.getHighEntropyValues !== 'function') return;
+  try {
+    const info = await uaData.getHighEntropyValues(['architecture']);
+    const arch = String(info?.architecture || '').toLowerCase();
+    if (arch === 'arm' || arch === 'arm64') {
+      onDetected('macos-arm64');
+    } else if (arch === 'x86' || arch === 'x86_64') {
+      onDetected('macos-x64');
+    }
+  } catch {
+    // Keep synchronous heuristic
+  }
 }
 
 function primaryKeyForOS(os) {
   if (os === 'android') return 'android-apk';
   if (os === 'linux') return 'linux-appimage';
+  if (os === 'macos-arm64') return 'mac-arm64-dmg';
+  if (os === 'macos-x64') return 'mac-x64-dmg';
   return 'win-exe';
 }
 
@@ -81,544 +180,1066 @@ function showToast(message) {
   }, 3200);
 }
 
-/* Neon-inspired refractive vertical optical curtain in hero */
-function initLightCurtain() {
-  const canvas = document.getElementById('light-curtain');
-  if (!(canvas instanceof HTMLCanvasElement)) return;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
+/* Mobile Navbar Toggle */
+function initMobileNav() {
+  const toggle = document.getElementById('nav-menu-toggle');
+  const nav = document.getElementById('primary-nav');
+  if (!toggle || !nav) return;
 
-  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const beams = Array.from({ length: 42 }, (_, i) => ({
-    xRatio: (i + 0.5) / 42,
-    heightRatio: 0.28 + ((i * 37) % 50) / 100,
-    offsetY: ((i * 53) % 100) / 100,
-    speed: 0.0007 + ((i % 7) * 0.00022),
-    hue: i % 3 === 0 ? '34, 211, 238' : i % 3 === 1 ? '59, 130, 246' : '16, 185, 129',
-    alpha: 0.14 + ((i % 5) * 0.06),
-  }));
-
-  const resize = () => {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const rect = canvas.getBoundingClientRect();
-    canvas.width = Math.max(1, Math.floor(rect.width * dpr));
-    canvas.height = Math.max(1, Math.floor(rect.height * dpr));
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const setOpen = (open) => {
+    nav.classList.toggle('is-open', open);
+    toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    toggle.setAttribute('aria-label', open ? 'Fechar menu de navegação' : 'Abrir menu de navegação');
   };
 
-  let tick = 0;
+  toggle.addEventListener('click', () => {
+    setOpen(!nav.classList.contains('is-open'));
+  });
+
+  nav.querySelectorAll('a').forEach((link) => {
+    link.addEventListener('click', () => setOpen(false));
+  });
+}
+
+/* Hero Live Workbench (Sync / Streaming PS2 / Drive Master) */
+function initHeroWorkbench() {
+  const tabs = Array.from(document.querySelectorAll('[data-wb-mode]'));
+  const statusTitle = document.getElementById('wb-status-title');
+  const statusMeta = document.getElementById('wb-status-meta');
+  const telemetryBox = document.getElementById('wb-telemetry-lines');
+
+  const els = {
+    src1Title: document.getElementById('wb-src1-title'),
+    src1Sub: document.getElementById('wb-src1-sub'),
+    src1Meta: document.getElementById('wb-src1-meta'),
+    src2Title: document.getElementById('wb-src2-title'),
+    src2Sub: document.getElementById('wb-src2-sub'),
+    src2Meta: document.getElementById('wb-src2-meta'),
+    engMode: document.getElementById('wb-eng-mode'),
+    engPill: document.getElementById('wb-eng-pill'),
+    dst1Title: document.getElementById('wb-dst1-title'),
+    dst1Sub: document.getElementById('wb-dst1-sub'),
+    dst1Meta: document.getElementById('wb-dst1-meta'),
+    dst2Title: document.getElementById('wb-dst2-title'),
+    dst2Sub: document.getElementById('wb-dst2-sub'),
+    dst2Meta: document.getElementById('wb-dst2-meta'),
+  };
+
+  const MODES = {
+    sync: {
+      status: 'Motor drivesyncd ativo',
+      meta: 'Daemon 15 MiB | 127.0.0.1:47821',
+      src1: ['Google Drive', 'OAuth PKCE direto', 'keep_local ativo'],
+      src2: ['GitHub e S3 / R2', '10+ conectores', 'Trava 4 GiB ativa'],
+      eng: ['Motor Go + SQLite', 'RAM ~15 MiB'],
+      dst1: ['Desktop e Mac', 'Win, Linux, macOS', 'fsnotify em tempo real'],
+      dst2: ['Android e LAN', 'SAF + WorkManager', 'Mesma conta Google'],
+      lines: [
+        { tag: 'SYNC', cls: '', msg: 'Projeto-Web/schema.sql enviado para Google Drive', val: '42 ms' },
+        { tag: 'GUARD', cls: 'is-blue', msg: 'keep_local preservou cópia local de Contrato-v3.pdf', val: 'Seguro' },
+        { tag: 'LIMIT', cls: 'is-amber', msg: 'Trava 4 GiB validando fila de envio (0 bloqueios)', val: 'OK' },
+      ],
+    },
+    stream: {
+      status: 'Servidor HTTP Range + WebDAV ativo',
+      meta: 'Cache LRU 130 MiB | Prefetch 2 MiB',
+      src1: ['Biblioteca na Nuvem', 'ISOs PS2 e Vídeos 4K', '4,00 GiB remoto'],
+      src2: ['Cache LRU Local', 'Somente blocos lidos', '96,8% disco poupado'],
+      eng: ['Range 206 + WebDAV', 'RAM ~22 MiB'],
+      dst1: ['PCSX2 / OPL', 'Leitura por setor', 'Latência 1,2 ms'],
+      dst2: ['Finder / Z: / MPV', 'Unidade de rede', 'Link LAN + QR Code'],
+      lines: [
+        { tag: 'PREFETCH', cls: 'is-blue', msg: 'Header ISO-9660 carregado (0–2097151 bytes)', val: '2,0 MiB' },
+        { tag: 'HTTP 206', cls: '', msg: 'GET /stream/PS2/Shadow.iso bytes=419430400-419561471', val: '1,2 ms HIT' },
+        { tag: 'LRU', cls: 'is-amber', msg: 'Disco local em 130 MiB de 4,00 GiB (sem baixar tudo)', val: '96,8% livre' },
+      ],
+    },
+    master: {
+      status: 'Drive Master e Grafo de Branches',
+      meta: 'Convite DS-4829-KP7M | 3/3 votos',
+      src1: ['João e Ana', 'Remetentes aceitos', 'Branches pessoais'],
+      src2: ['Luiz (Pausado)', 'Isolado no PC local', 'Intacto no Drive'],
+      eng: ['Filtro + Votação', 'RAM ~18 MiB'],
+      dst1: ['Branch main', 'Merge Request #14', 'Quórum >= 3 votos'],
+      dst2: ['Pasta Pessoal', 'Protegida por autoria', 'Sincronizada com main'],
+      lines: [
+        { tag: 'MASTER', cls: '', msg: 'Arquivo de Ana aceito e identificado na pasta local', val: 'Recebido' },
+        { tag: 'FILTER', cls: 'is-amber', msg: 'Envio de Luiz mantido na nuvem (remetente pausado)', val: 'Filtrado' },
+        { tag: 'MERGE', cls: 'is-blue', msg: 'MR #14 atingiu 3 votos únicos e atualizou main', val: 'Aprovado' },
+      ],
+    },
+  };
+
+  const renderTelemetry = (lines) => {
+    if (!telemetryBox) return;
+    telemetryBox.innerHTML = '';
+    for (const item of lines) {
+      const row = document.createElement('div');
+      row.className = 'telemetry-line';
+
+      const tag = document.createElement('span');
+      tag.className = `telemetry-tag ${item.cls}`.trim();
+      tag.textContent = item.tag;
+
+      const msg = document.createElement('span');
+      msg.className = 'telemetry-msg';
+      msg.textContent = item.msg;
+
+      const val = document.createElement('span');
+      val.className = 'telemetry-val';
+      val.textContent = item.val;
+
+      row.append(tag, msg, val);
+      telemetryBox.appendChild(row);
+    }
+  };
+
+  const applyMode = (modeKey) => {
+    const data = MODES[modeKey];
+    if (!data) return;
+
+    tabs.forEach((tab) => {
+      const active = tab.getAttribute('data-wb-mode') === modeKey;
+      tab.classList.toggle('is-active', active);
+      tab.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+
+    if (statusTitle) statusTitle.textContent = data.status;
+    if (statusMeta) statusMeta.textContent = data.meta;
+
+    if (els.src1Title) els.src1Title.textContent = data.src1[0];
+    if (els.src1Sub) els.src1Sub.textContent = data.src1[1];
+    if (els.src1Meta) els.src1Meta.textContent = data.src1[2];
+
+    if (els.src2Title) els.src2Title.textContent = data.src2[0];
+    if (els.src2Sub) els.src2Sub.textContent = data.src2[1];
+    if (els.src2Meta) els.src2Meta.textContent = data.src2[2];
+
+    if (els.engMode) els.engMode.textContent = data.eng[0];
+    if (els.engPill) els.engPill.textContent = data.eng[1];
+
+    if (els.dst1Title) els.dst1Title.textContent = data.dst1[0];
+    if (els.dst1Sub) els.dst1Sub.textContent = data.dst1[1];
+    if (els.dst1Meta) els.dst1Meta.textContent = data.dst1[2];
+
+    if (els.dst2Title) els.dst2Title.textContent = data.dst2[0];
+    if (els.dst2Sub) els.dst2Sub.textContent = data.dst2[1];
+    if (els.dst2Meta) els.dst2Meta.textContent = data.dst2[2];
+
+    renderTelemetry(data.lines);
+  };
+
+  tabs.forEach((tab) => {
+    tab.addEventListener('click', () => {
+      const mode = tab.getAttribute('data-wb-mode');
+      if (mode) applyMode(mode);
+    });
+  });
+
+  const NODE_HINTS = {
+    source: 'Conexão direta via OAuth 2.0 PKCE sem passar por servidores intermediários.',
+    secondary: 'Suporte unificado a GitHub, GitLab, S3/R2/MinIO/B2, WebDAV, Dropbox, OneDrive e Rclone.',
+    engine: 'Daemon drivesyncd escrito em Go com SQLite WAL (0600) e teto rígido de memória.',
+    target1: 'Desktop nativo no Windows, macOS (ARM64 e Intel) e Linux (AppImage, .deb, .rpm, .pacman e GTK3).',
+    target2: 'Android com Storage Access Framework (SAF), WorkManager e acesso rápido na rede local.',
+  };
+
+  document.querySelectorAll('[data-wb-node]').forEach((node) => {
+    node.addEventListener('click', () => {
+      const key = node.getAttribute('data-wb-node') || '';
+      if (NODE_HINTS[key]) showToast(NODE_HINTS[key]);
+    });
+  });
+
+  applyMode('sync');
+}
+
+/* Interactive Streaming & Games Lab (PS2 / WebDAV / 4K LAN + QR Code) */
+function initStreamingLab(initialOS) {
+  const scenarioTabs = Array.from(document.querySelectorAll('[data-stream-scenario]'));
+  const osBtns = Array.from(document.querySelectorAll('[data-cmd-os]'));
+  const blockGrid = document.getElementById('stream-block-grid');
+  const seekBtn = document.getElementById('stream-seek-btn');
+  const seekLabel = document.getElementById('stream-seek-label');
+  const resetBtn = document.getElementById('stream-reset-btn');
+  const copyBtn = document.getElementById('stream-copy-cmd-btn');
+  const copyLabel = document.getElementById('stream-copy-cmd-label');
+
+  const titleEl = document.getElementById('stream-scenario-title');
+  const descEl = document.getElementById('stream-scenario-desc');
+  const fileEl = document.getElementById('stream-file-label');
+  const diskEl = document.getElementById('stream-metric-disk');
+  const savedEl = document.getElementById('stream-metric-saved');
+  const ramEl = document.getElementById('stream-metric-ram');
+  const latencyEl = document.getElementById('stream-metric-latency');
+  const logEl = document.getElementById('stream-http-log');
+  const lanPanel = document.getElementById('stream-lan-panel');
+  const cmdShellEl = document.getElementById('stream-cmd-shell');
+  const cmdCodeEl = document.getElementById('stream-cmd-code');
+  const cmdNoteEl = document.getElementById('stream-cmd-note');
+
+  if (!blockGrid) return;
+
+  const TOTAL_BLOCKS = 32;
+  const SCENARIOS = {
+    ps2: {
+      title: 'ISO de PS2 (4,0 GB) rodando direto no PCSX2 / OPL',
+      desc: 'Ao abrir a ISO, o DriveSync baixa apenas os 2 MiB iniciais de tabela de setores (Header Prefetch) e busca o restante em blocos conforme o jogo muda de fase.',
+      fileLabel: 'Shadow-of-the-Colossus.iso (4,00 GiB)',
+      totalMiB: 4096,
+      blockMiB: 128,
+      baseRam: 22,
+      seekBtnText: 'Simular leitura de fase (HTTP 206)',
+      initialCached: [0, 1, 7],
+      showLan: false,
+      endpoint: '/stream/Jogos-PS2/Shadow-of-the-Colossus.iso',
+      commands: {
+        linux: {
+          shell: 'bash (Linux — GVFS + PCSX2)',
+          code: 'gio mount dav://127.0.0.1:47821/webdav/Jogos-PS2 && pcsx2-qt "/run/user/$UID/gvfs/dav:host=127.0.0.1,port=47821,ssl=false,prefix=%2Fwebdav%2FJogos-PS2/Shadow-of-the-Colossus.iso"',
+          note: 'Monta a biblioteca do Drive em espaço de usuário (sem root) e abre a ISO diretamente no PCSX2 lendo só os setores necessários.',
+        },
+        windows: {
+          shell: 'PowerShell (Windows — Unidade Z: + PCSX2)',
+          code: 'net use Z: http://127.0.0.1:47821/webdav/Jogos-PS2 /persistent:no; Start-Process "pcsx2-qt.exe" "Z:\\Shadow-of-the-Colossus.iso"',
+          note: 'Mapeia a pasta da nuvem na letra Z: pelo cliente WebDAV nativo do Windows e inicia a ISO no PCSX2 ou aponta a mesma porta no OPL.',
+        },
+        macos: {
+          shell: 'zsh (macOS — Finder WebDAV + PCSX2)',
+          code: 'osascript -e \'mount volume "http://127.0.0.1:47821/webdav/Jogos-PS2"\' && open -a PCSX2 "/Volumes/Jogos-PS2/Shadow-of-the-Colossus.iso"',
+          note: 'Monta o volume WebDAV no Finder sem extensões de kernel e carrega a imagem no PCSX2 com cache LRU local.',
+        },
+      },
+    },
+    webdav: {
+      title: 'Pasta da nuvem montada como unidade WebDAV nativa',
+      desc: 'Navegue por dezenas de gigabytes no explorador de arquivos do sistema. Nenhum arquivo ocupa espaço no SSD até o instante em que você abre ou edita.',
+      fileLabel: 'Drive-Projetos/Arquivos-Brutos.tar (4,00 GiB)',
+      totalMiB: 4096,
+      blockMiB: 128,
+      baseRam: 19,
+      seekBtnText: 'Simular abertura de arquivo (PROPFIND + 206)',
+      initialCached: [0, 3],
+      showLan: false,
+      endpoint: '/webdav/Drive-Projetos/Arquivos-Brutos.tar',
+      commands: {
+        linux: {
+          shell: 'bash (Linux — gio mount)',
+          code: 'gio mount dav://127.0.0.1:47821/webdav/Drive-Projetos',
+          note: 'A pasta aparece imediatamente no Nautilus, Dolphin ou Thunar como unidade de rede montada pelo usuário.',
+        },
+        windows: {
+          shell: 'CMD / PowerShell (Windows — Unidade Z:)',
+          code: 'net use Z: http://127.0.0.1:47821/webdav/Drive-Projetos /persistent:no',
+          note: 'Cria a unidade Z: no Explorador de Arquivos do Windows usando apenas o cliente WebDAV nativo do sistema.',
+        },
+        macos: {
+          shell: 'zsh (macOS — Finder)',
+          code: 'osascript -e \'mount volume "http://127.0.0.1:47821/webdav/Drive-Projetos"\'',
+          note: 'Equivale a Finder > Ir > Conectar ao Servidor (Cmd+K) apontando para o servidor WebDAV local do DriveSync.',
+        },
+      },
+    },
+    media: {
+      title: 'Streaming de vídeo 4K com seek instantâneo e Link LAN + QR Code',
+      desc: 'Abra filmes em 4K direto da nuvem no MPV, VLC ou Smart TV na mesma rede Wi-Fi. Avançar na linha do tempo dispara apenas o bloco solicitado em HTTP 206.',
+      fileLabel: 'Filmes/Duna-4K-HDR.mkv (8,00 GiB)',
+      totalMiB: 8192,
+      blockMiB: 256,
+      baseRam: 24,
+      seekBtnText: 'Avançar na timeline (Seek 4K)',
+      initialCached: [0, 1, 14],
+      showLan: true,
+      endpoint: '/stream/Filmes/Duna-4K-HDR.mkv',
+      commands: {
+        linux: {
+          shell: 'bash (Linux — MPV / VLC)',
+          code: 'mpv "http://192.168.1.42:47821/stream/Filmes/Duna-4K-HDR.mkv?token=ds_lan_9f2a"',
+          note: 'O MPV lê o índice MKV nos primeiros 2 MiB e usa HTTP Byte-Range ao pular para qualquer minuto do filme.',
+        },
+        windows: {
+          shell: 'PowerShell (Windows — VLC)',
+          code: 'vlc.exe "http://192.168.1.42:47821/stream/Filmes/Duna-4K-HDR.mkv?token=ds_lan_9f2a"',
+          note: 'Funciona no VLC, MPV ou navegador da Smart TV na mesma rede Wi-Fi usando o token temporário da sessão.',
+        },
+        macos: {
+          shell: 'zsh (macOS — VLC / IINA)',
+          code: 'open -a VLC "http://192.168.1.42:47821/stream/Filmes/Duna-4K-HDR.mkv?token=ds_lan_9f2a"',
+          note: 'Você também pode escanear o QR Code ao lado com a câmera do celular ou tablet para abrir na mesma rede LAN.',
+        },
+      },
+    },
+  };
+
+  let currentScenario = 'ps2';
+  let currentCmdOS = initialOS.startsWith('macos')
+    ? 'macos'
+    : initialOS === 'linux'
+      ? 'linux'
+      : 'windows';
+  let cachedBlocks = new Set([0, 1, 7]);
+  let activeBlock = 7;
+  let logEntries = [];
+
+  const formatGiB = (mib) => `${(mib / 1024).toFixed(2).replace('.', ',')} GiB`;
+
+  const renderLog = () => {
+    if (!logEl) return;
+    logEl.innerHTML = '';
+    for (const entry of logEntries.slice(0, 4)) {
+      const row = document.createElement('div');
+      row.className = 'stream-log-entry';
+
+      const left = document.createElement('span');
+      left.textContent = entry.req;
+
+      const right = document.createElement('span');
+      right.className = `stream-log-code ${entry.isMiss ? 'is-range' : ''}`.trim();
+      right.textContent = entry.status;
+
+      row.append(left, right);
+      logEl.appendChild(row);
+    }
+  };
+
+  const renderCommand = () => {
+    const cfg = SCENARIOS[currentScenario];
+    const cmd = cfg.commands[currentCmdOS];
+    osBtns.forEach((btn) => {
+      const active = btn.getAttribute('data-cmd-os') === currentCmdOS;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    if (cmdShellEl) cmdShellEl.textContent = cmd.shell;
+    if (cmdCodeEl) cmdCodeEl.textContent = cmd.code;
+    if (cmdNoteEl) cmdNoteEl.textContent = cmd.note;
+  };
+
+  const renderBlocksAndMetrics = (lastHit = true) => {
+    const cfg = SCENARIOS[currentScenario];
+    blockGrid.innerHTML = '';
+
+    for (let i = 0; i < TOTAL_BLOCKS; i += 1) {
+      const cell = document.createElement('button');
+      cell.type = 'button';
+      cell.className = 'block-cell';
+
+      let stateDesc = 'Somente na nuvem';
+      if (i === 0) {
+        cell.classList.add('is-prefetch');
+        stateDesc = 'Header Prefetch 2 MiB';
+      } else if (i === activeBlock) {
+        cell.classList.add('is-reading');
+        stateDesc = 'Leitura ativa HTTP 206';
+      } else if (cachedBlocks.has(i)) {
+        cell.classList.add('is-cached');
+        stateDesc = 'Em cache LRU local';
+      }
+
+      cell.setAttribute('aria-label', `Bloco ${i + 1} de ${TOTAL_BLOCKS}: ${stateDesc}`);
+      cell.title = `Bloco #${i + 1} (${i * cfg.blockMiB}–${(i + 1) * cfg.blockMiB} MiB): ${stateDesc}`;
+      cell.addEventListener('click', () => triggerBlockRead(i));
+      blockGrid.appendChild(cell);
+    }
+
+    // Block 0 counts as 2 MiB header prefetch; each additional cached block simulates realistic 48 MiB active working set
+    const extraCachedCount = Math.max(0, cachedBlocks.size - 1);
+    const localMiB = 2 + extraCachedCount * 48;
+    const savedPct = Math.max(0, 100 - (localMiB / cfg.totalMiB) * 100);
+    const ramMiB = cfg.baseRam + Math.min(8, Math.floor(extraCachedCount / 2));
+
+    if (diskEl) diskEl.textContent = `${localMiB} MiB / ${formatGiB(cfg.totalMiB)}`;
+    if (savedEl) savedEl.textContent = `${savedPct.toFixed(1).replace('.', ',')}%`;
+    if (ramEl) ramEl.textContent = `${ramMiB} MiB`;
+    if (latencyEl) {
+      latencyEl.textContent = lastHit ? '0,9 ms (Cache HIT)' : '38 ms (Range 206)';
+    }
+  };
+
+  const triggerBlockRead = (targetIndex) => {
+    const cfg = SCENARIOS[currentScenario];
+    const wasCached = cachedBlocks.has(targetIndex);
+    activeBlock = targetIndex;
+    cachedBlocks.add(targetIndex);
+
+    // Keep LRU cache bounded visually at 10 blocks max
+    if (cachedBlocks.size > 10) {
+      for (const idx of cachedBlocks) {
+        if (idx !== 0 && idx !== targetIndex) {
+          cachedBlocks.delete(idx);
+          break;
+        }
+      }
+    }
+
+    const startByte = targetIndex * cfg.blockMiB * 1024 * 1024;
+    const endByte = startByte + 131071;
+    logEntries.unshift({
+      req: `GET ${cfg.endpoint} bytes=${startByte}-${endByte}`,
+      status: wasCached ? '206 HIT (0,9 ms)' : '206 Nuvem -> LRU (38 ms)',
+      isMiss: !wasCached,
+    });
+
+    renderBlocksAndMetrics(wasCached);
+    renderLog();
+  };
+
+  const applyScenario = (key) => {
+    const cfg = SCENARIOS[key];
+    if (!cfg) return;
+    currentScenario = key;
+    cachedBlocks = new Set(cfg.initialCached);
+    activeBlock = cfg.initialCached[cfg.initialCached.length - 1] || 1;
+
+    scenarioTabs.forEach((tab) => {
+      const active = tab.getAttribute('data-stream-scenario') === key;
+      tab.classList.toggle('is-active', active);
+      tab.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+
+    if (titleEl) titleEl.textContent = cfg.title;
+    if (descEl) descEl.textContent = cfg.desc;
+    if (fileEl) fileEl.textContent = cfg.fileLabel;
+    if (seekLabel) seekLabel.textContent = cfg.seekBtnText;
+    if (lanPanel) lanPanel.classList.toggle('is-visible', Boolean(cfg.showLan));
+
+    logEntries = [
+      {
+        req: `PREFETCH ${cfg.endpoint} bytes=0-2097151`,
+        status: '206 Header 2 MiB',
+        isMiss: false,
+      },
+      {
+        req: `GET ${cfg.endpoint} bytes=${activeBlock * cfg.blockMiB * 1048576}-${activeBlock * cfg.blockMiB * 1048576 + 131071}`,
+        status: '206 HIT (0,9 ms)',
+        isMiss: false,
+      },
+    ];
+
+    renderBlocksAndMetrics(true);
+    renderLog();
+    renderCommand();
+  };
+
+  scenarioTabs.forEach((tab) => {
+    tab.addEventListener('click', () => {
+      const key = tab.getAttribute('data-stream-scenario');
+      if (key) applyScenario(key);
+    });
+  });
+
+  osBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const os = btn.getAttribute('data-cmd-os');
+      if (os) {
+        currentCmdOS = os;
+        renderCommand();
+      }
+    });
+  });
+
+  if (seekBtn) {
+    seekBtn.addEventListener('click', () => {
+      const candidates = [];
+      for (let i = 1; i < TOTAL_BLOCKS; i += 1) {
+        if (!cachedBlocks.has(i)) candidates.push(i);
+      }
+      const nextIdx =
+        candidates.length > 0
+          ? candidates[Math.floor(Math.random() * candidates.length)]
+          : 1 + ((activeBlock + 5) % (TOTAL_BLOCKS - 1));
+      triggerBlockRead(nextIdx);
+    });
+  }
+
+  if (resetBtn) {
+    resetBtn.addEventListener('click', () => {
+      const cfg = SCENARIOS[currentScenario];
+      cachedBlocks = new Set([0]);
+      activeBlock = 0;
+      logEntries.unshift({
+        req: `LRU FLUSH ${cfg.endpoint}`,
+        status: 'Cache limpo (2 MiB)',
+        isMiss: false,
+      });
+      renderBlocksAndMetrics(true);
+      renderLog();
+      showToast('Cache LRU zerado. Apenas o Header Prefetch de 2 MiB permaneceu em disco.');
+    });
+  }
+
+  if (copyBtn) {
+    copyBtn.addEventListener('click', async () => {
+      const text = cmdCodeEl ? cmdCodeEl.textContent || '' : '';
+      if (!text) return;
+      try {
+        await navigator.clipboard.writeText(text);
+        if (copyLabel) copyLabel.textContent = 'Copiado';
+        showToast('Comando copiado para a área de transferência.');
+        window.setTimeout(() => {
+          if (copyLabel) copyLabel.textContent = 'Copiar comando';
+        }, 1800);
+      } catch {
+        showToast('Não foi possível copiar automaticamente. Selecione o texto no bloco acima.');
+      }
+    });
+  }
+
+  applyScenario('ps2');
+}
+
+/* Interactive Memory Profiles Selector */
+function initMemoryProfiles() {
+  const buttons = Array.from(document.querySelectorAll('[data-ram-profile]'));
+  const nameEl = document.getElementById('profile-name');
+  const ramEl = document.getElementById('profile-ram-target');
+  const summaryEl = document.getElementById('profile-summary');
+  const barEl = document.getElementById('profile-ram-bar');
+  const workersEl = document.getElementById('profile-workers');
+  const cacheEl = document.getElementById('profile-cache');
+  const prefetchEl = document.getElementById('profile-prefetch');
+  const idealEl = document.getElementById('profile-ideal');
+
+  const PROFILES = {
+    ultralight: {
+      name: 'Perfil Ultra-Leve',
+      ram: 'Alvo ~60–95 MiB',
+      summary:
+        'Minimiza buffers em RAM e executa uma transferência por vez com liberação frequente de memória para o sistema operacional.',
+      barPct: 36,
+      workers: '1 worker dedicado',
+      cache: '128 MiB em disco',
+      prefetch: '1 MiB conservador',
+      ideal: 'Notebooks 4 GB / PCs antigos',
+    },
+    balanced: {
+      name: 'Perfil Equilibrado',
+      ram: 'Alvo ~83–150 MiB',
+      summary:
+        'Configuração padrão para notebooks e desktops de uso diário, equilibrando sincronização paralela e streaming fluido de jogos e vídeos.',
+      barPct: 56,
+      workers: '3 paralelos',
+      cache: '512 MiB em disco',
+      prefetch: '2 MiB automático',
+      ideal: 'Desktop 8 GB+ / PCSX2',
+    },
+    performance: {
+      name: 'Perfil Performance',
+      ram: 'Teto até 250 MiB',
+      summary:
+        'Maximiza paralelismo de rede e tamanho de janela de cache para equipes com milhares de arquivos e transferências em LAN Gigabit.',
+      barPct: 94,
+      workers: '6 paralelos',
+      cache: '2 GiB em disco',
+      prefetch: '4 MiB agressivo',
+      ideal: 'Workstations / LAN Gigabit',
+    },
+  };
+
+  const applyProfile = (key) => {
+    const p = PROFILES[key];
+    if (!p) return;
+
+    buttons.forEach((btn) => {
+      const active = btn.getAttribute('data-ram-profile') === key;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+
+    if (nameEl) nameEl.textContent = p.name;
+    if (ramEl) ramEl.textContent = p.ram;
+    if (summaryEl) summaryEl.textContent = p.summary;
+    if (barEl) barEl.style.width = `${p.barPct}%`;
+    if (workersEl) workersEl.textContent = p.workers;
+    if (cacheEl) cacheEl.textContent = p.cache;
+    if (prefetchEl) prefetchEl.textContent = p.prefetch;
+    if (idealEl) idealEl.textContent = p.ideal;
+  };
+
+  buttons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const key = btn.getAttribute('data-ram-profile');
+      if (key) applyProfile(key);
+    });
+  });
+
+  applyProfile('balanced');
+}
+
+/* Interactive Drive Master Luiz Toggle */
+function initMasterDiagram() {
+  const luizNode = document.getElementById('svg-node-luiz');
+  if (!luizNode) return;
+
+  let luizAllowed = false;
+  const toggleLuiz = () => {
+    luizAllowed = !luizAllowed;
+    luizNode.setAttribute('aria-pressed', luizAllowed ? 'true' : 'false');
+
+    const rect = document.getElementById('svg-luiz-rect');
+    const avatar = document.getElementById('svg-luiz-avatar');
+    const title = document.getElementById('svg-luiz-title');
+    const sub = document.getElementById('svg-luiz-sub');
+    const arrow = document.getElementById('svg-path-luiz');
+    const sum2 = document.getElementById('svg-master-summary-2');
+
+    if (luizAllowed) {
+      if (rect) {
+        rect.setAttribute('stroke', '#10b981');
+        rect.removeAttribute('stroke-dasharray');
+      }
+      if (avatar) avatar.setAttribute('fill', '#059669');
+      if (title) title.textContent = 'Luiz (Aceito, clique para pausar)';
+      if (sub) {
+        sub.textContent = 'Recebendo arquivos dele também';
+        sub.setAttribute('fill', '#34d399');
+      }
+      if (arrow) {
+        arrow.setAttribute('stroke', '#34d399');
+        arrow.removeAttribute('stroke-dasharray');
+        arrow.setAttribute('marker-end', 'url(#g-green)');
+        arrow.classList.add('svg-flow-line');
+      }
+      if (sum2) sum2.textContent = 'de João, Ana e Luiz, mantendo';
+      showToast('Luiz liberado no exemplo: os arquivos dele passam a descer na pasta local.');
+    } else {
+      if (rect) {
+        rect.setAttribute('stroke', '#ef4444');
+        rect.setAttribute('stroke-dasharray', '4 3');
+      }
+      if (avatar) avatar.setAttribute('fill', '#b91c1c');
+      if (title) title.textContent = 'Luiz (Pausado, clique aqui)';
+      if (sub) {
+        sub.textContent = 'Arquivos dele não descem no PC';
+        sub.setAttribute('fill', '#fca5a5');
+      }
+      if (arrow) {
+        arrow.setAttribute('stroke', '#f87171');
+        arrow.setAttribute('stroke-dasharray', '4 3');
+        arrow.setAttribute('marker-end', 'url(#g-red)');
+        arrow.classList.remove('svg-flow-line');
+      }
+      if (sum2) sum2.textContent = 'de João e Ana, mantendo';
+      showToast('Luiz pausado no exemplo: os arquivos dele ficam isolados apenas no Drive.');
+    }
+  };
+
+  luizNode.addEventListener('click', toggleLuiz);
+  luizNode.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      toggleLuiz();
+    }
+  });
+}
+
+/* Interactive Catalog of 42 Real DriveSync Features */
+const FEATURE_CATEGORIES = {
+  sync: 'Sincronização & Master',
+  streaming: 'Streaming & Jogos',
+  services: 'Multi-Serviços',
+  branches: 'Branches & Git',
+  security: 'Segurança & Cofre E2E',
+  performance: 'Desempenho & Ferramentas',
+};
+
+const FEATURES_CATALOG = [
+  // Sincronização & Master (8)
+  {
+    cat: 'sync',
+    title: 'Sincronização bidirecional em tempo real',
+    desc: 'Monitora alterações locais via fsnotify e mantém pastas sincronizadas entre PC, Mac e celular.',
+    meta: 'Windows, Linux, macOS e Android',
+  },
+  {
+    cat: 'sync',
+    title: 'Modo Drive Master com filtro por remetente',
+    desc: 'Escolha receber de todos, apenas de participantes aprovados ou pausar um remetente específico no seu aparelho.',
+    meta: 'Google Drive para equipes',
+  },
+  {
+    cat: 'sync',
+    title: 'Convite rápido por código DS-XXXX-XXXX',
+    desc: 'Compartilhe pastas colaborativas com um código curto que configura a conexão em um clique.',
+    meta: 'Desktop e Android',
+  },
+  {
+    cat: 'sync',
+    title: 'Proteção keep_local contra exclusões na nuvem',
+    desc: 'Se alguém apagar um arquivo no Drive, sua cópia já baixada continua intacta por padrão.',
+    meta: 'Padrão em todas as pastas',
+  },
+  {
+    cat: 'sync',
+    title: 'Quarentena segura de arquivos removidos',
+    desc: 'Modo opcional de espelhamento que move exclusões para uma quarentena recuperável antes de apagar.',
+    meta: 'Configurável por pasta',
+  },
+  {
+    cat: 'sync',
+    title: 'Descoberta automática de pastas da conta',
+    desc: 'Ao entrar com o mesmo Google em outro aparelho, o app lista suas pastas e pergunta onde salvar cada uma.',
+    meta: 'Multi-dispositivo',
+  },
+  {
+    cat: 'sync',
+    title: 'Reconciliação inteligente sem duplicar arquivos',
+    desc: 'Reaproveita pastas existentes e pareia arquivos idênticos por hash MD5 sem gerar cópias redundantes.',
+    meta: 'Motor Go e Kotlin Android',
+  },
+  {
+    cat: 'sync',
+    title: 'Autoria e progresso visível por arquivo',
+    desc: 'Mostra exatamente quem enviou cada arquivo e o status individual na fila de envio ou download.',
+    meta: 'Aba Pastas e Atividade',
+  },
+
+  // Streaming & Jogos (9)
+  {
+    cat: 'streaming',
+    title: 'Servidor HTTP Byte-Range (206 Partial Content)',
+    desc: 'Entrega apenas os trechos requisitados pelo player ou emulador, sem baixar arquivos de vários gigabytes.',
+    meta: 'Motor drivesyncd',
+  },
+  {
+    cat: 'streaming',
+    title: 'Header Prefetch de 2 MiB para ISOs e vídeos',
+    desc: 'Pré-carrega instantaneamente o cabeçalho ISO-9660/UDF e índices MKV/MP4 para abertura sem travamentos.',
+    meta: 'PCSX2, OPL, MPV e VLC',
+  },
+  {
+    cat: 'streaming',
+    title: 'Cache LRU em disco com limite configurável',
+    desc: 'Mantém blocos quentes em leitura sub-milissegundo e descarta blocos antigos automaticamente.',
+    meta: '128 MiB a 2 GiB',
+  },
+  {
+    cat: 'streaming',
+    title: 'Servidor WebDAV local para montar como unidade',
+    desc: 'Monte pastas da nuvem como unidade Z: no Windows, GVFS/gio no Linux ou volume no Finder do macOS.',
+    meta: 'Windows, Linux e macOS',
+  },
+  {
+    cat: 'streaming',
+    title: 'Streaming direto de jogos de PS2 e ROMs',
+    desc: 'Rode ISOs de 4 GB direto no PCSX2 ou OPL mantendo mais de 95% do disco local livre.',
+    meta: 'Byte-Range e WebDAV',
+  },
+  {
+    cat: 'streaming',
+    title: 'Link LAN temporário com QR Code',
+    desc: 'Compartilhe mídia 4K ou documentos na rede Wi-Fi local com token por sessão e expiração controlada.',
+    meta: 'Smart TV, celular e LAN',
+  },
+  {
+    cat: 'streaming',
+    title: 'Modo Gamer Live com saves isolados por jogador',
+    desc: 'Perfis individuais em Jogos/Saves/<Jogador>/ com snapshots automáticos para vários amigos jogarem nos mesmos PCs sem sobrescrever progresso.',
+    meta: 'Perfis isolados + snapshots',
+  },
+  {
+    cat: 'streaming',
+    title: 'Modo Biblioteca Grande (até 32 GiB por arquivo)',
+    desc: 'Libera opcionalmente arquivos de até 32 GiB por pasta com upload resumível em chunks de 4 MiB, mantendo a trava padrão de 4 GiB nas demais pastas.',
+    meta: 'Upload resumível em 4 MiB',
+  },
+  {
+    cat: 'streaming',
+    title: 'Catálogo de jogos gratuitos/open-source e emuladores oficiais',
+    desc: 'Curadoria integrada de jogos 100% gratuitos/livres e emuladores portáteis oficiais prontos para uso local ou via streaming WebDAV.',
+    meta: '100% livre e portátil',
+  },
+
+  // Multi-Serviços (7)
+  {
+    cat: 'services',
+    title: 'Google Drive API v3 nativa com OAuth PKCE',
+    desc: 'Login direto pelo navegador sem servidores intermediários e suporte a importação de perfil rclone.',
+    meta: 'Desktop e Mobile',
+  },
+  {
+    cat: 'services',
+    title: 'Conector GitHub integrado',
+    desc: 'Sincronize e acompanhe repositórios GitHub junto às suas pastas de trabalho.',
+    meta: 'Código e equipes',
+  },
+  {
+    cat: 'services',
+    title: 'Conector GitLab (Cloud e Self-Hosted)',
+    desc: 'Compatível com GitLab.com e instâncias privadas hospedadas na infraestrutura da equipe.',
+    meta: 'Token e HTTPS',
+  },
+  {
+    cat: 'services',
+    title: 'Buckets AWS S3, Cloudflare R2, MinIO e Backblaze B2',
+    desc: 'Armazenamento compatível com protocolo S3 para backups frios, ativos pesados e bibliotecas de mídia.',
+    meta: 'Protocolo S3 compatível',
+  },
+  {
+    cat: 'services',
+    title: 'Cliente WebDAV, Nextcloud e OwnCloud',
+    desc: 'Conecte sua própria nuvem privada ao lado das contas comerciais na mesma barra lateral.',
+    meta: 'Nuvem própria',
+  },
+  {
+    cat: 'services',
+    title: 'Dropbox, Microsoft OneDrive e SFTP/NAS LAN',
+    desc: 'Centralize contas pessoais, Microsoft 365 e servidores domésticos via SFTP na rede local.',
+    meta: 'Multi-nuvem e NAS',
+  },
+  {
+    cat: 'services',
+    title: 'Ponte Rclone (70+ provedores) e Webhooks',
+    desc: 'Reaproveita perfis do rclone.conf e dispara alertas em tempo real para Discord, Slack e Telegram.',
+    meta: 'Extensibilidade',
+  },
+
+  // Branches & Git (6)
+  {
+    cat: 'branches',
+    title: 'Grafo visual interativo de Branches estilo ERD',
+    desc: 'Canvas arrastável com curvas Bézier, ortogonais ou retas, zoom, auto-layout e inspetor lateral.',
+    meta: 'Aba Grafo & Branches',
+  },
+  {
+    cat: 'branches',
+    title: 'Branch e pasta pessoal automática por membro',
+    desc: 'Cada participante recebe uma pasta pessoal sincronizada com main e protegida por autoria no backend.',
+    meta: 'Sem sobrescrever colegas',
+  },
+  {
+    cat: 'branches',
+    title: 'Merge Requests colaborativos com votação',
+    desc: 'Subir mudanças para main em pastas compartilhadas exige pelo menos 3 votos únicos registrados na nuvem.',
+    meta: '.drivesync/merge-votes',
+  },
+  {
+    cat: 'branches',
+    title: 'Branches conjuntas automáticas entre dois colegas',
+    desc: 'Quando duas pessoas aceitam trabalhar juntas, o DriveSync cria uma branch dedicada sem travar a main.',
+    meta: 'Colaboração fluida',
+  },
+  {
+    cat: 'branches',
+    title: 'Detecção automática de stacks de código',
+    desc: 'Identifica projetos Node/TS, Go, Python, Rust, Java/Kotlin, .NET, PHP, C/C++ e Docker com selo PROJ.',
+    meta: 'Análise de pasta',
+  },
+  {
+    cat: 'branches',
+    title: 'Paleta personalizável e abas por pasta no diagrama',
+    desc: 'Alterne entre projetos na barra inferior do grafo e personalize cores de linhas, fundo e branches.',
+    meta: 'Detalhes do Diagrama',
+  },
+
+  // Segurança & Cofre E2E (6)
+  {
+    cat: 'security',
+    title: 'Cofre criptografado ponta a ponta (E2E) opcional',
+    desc: 'Cifra documentos sensíveis localmente antes do envio para que a nuvem veja apenas blocos cifrados.',
+    meta: 'Cifragem local',
+  },
+  {
+    cat: 'security',
+    title: 'Cofre local de credenciais e SQLite 0600',
+    desc: 'Tokens OAuth protegidos em arquivo local restrito e banco SQLite com permissão exclusiva do usuário.',
+    meta: 'Hardening local',
+  },
+  {
+    cat: 'security',
+    title: 'Bloqueio contra Path Traversal em nomes remotos',
+    desc: 'Valida estritamente caminhos vindos da nuvem impedindo escrita fora da pasta sincronizada.',
+    meta: 'Motor Go validado',
+  },
+  {
+    cat: 'security',
+    title: 'Token de API local via variável de ambiente',
+    desc: 'Passagem por DRIVESYNC_TOKEN sem expor segredos em ps aux e comparação em tempo constante.',
+    meta: 'Isolamento IPC',
+  },
+  {
+    cat: 'security',
+    title: 'Sandbox de janela e origem restrita no WebSocket',
+    desc: 'Interface isolada com sandbox ativo, validação de Origin local e verificação oficial de URLs de update.',
+    meta: 'Desktop seguro',
+  },
+  {
+    cat: 'security',
+    title: 'Trava rígida de upload de 4 GiB por arquivo',
+    desc: 'Bloqueia envios gigantes antes de consumir sua banda, exibindo alerta claro na aba de Atividade.',
+    meta: 'Desktop e Android',
+  },
+
+  // Desempenho & Ferramentas (6)
+  {
+    cat: 'performance',
+    title: 'Modo Nativo Linux em GTK3 + Cairo + Go',
+    desc: 'Interface nativa sem navegador embutido consumindo ~83 MiB aberta, ~29 MiB na bandeja e ~15 MiB em daemon.',
+    meta: 'Linux nativo',
+  },
+  {
+    cat: 'performance',
+    title: 'Três perfis de memória e liberação ativa de heap',
+    desc: 'Alterne entre Ultra-Leve, Equilibrado e Performance com FreeOSMemory após ciclos pesados.',
+    meta: 'Tetos 250, 150 e 50 MiB',
+  },
+  {
+    cat: 'performance',
+    title: 'Atualizador integrado com verificação SemVer',
+    desc: 'Consulta o GitHub Releases, notifica novas versões e aplica a atualização direto pelo botão no app.',
+    meta: 'Windows, Linux, macOS e Android',
+  },
+  {
+    cat: 'performance',
+    title: 'Desinstalador seguro preservando seus arquivos',
+    desc: 'Remove aplicativo e atalhos com opção de manter ou limpar configurações sem tocar nas suas pastas.',
+    meta: 'Desktop, menu Linux e Android',
+  },
+  {
+    cat: 'performance',
+    title: 'Ponte Waybar, systemd --user e Android SAF',
+    desc: 'Atualiza status para barras Linux/Waybar, roda como serviço systemd e usa SAF nativo no Android.',
+    meta: 'Integração nativa de SO',
+  },
+  {
+    cat: 'performance',
+    title: 'Edição Portátil Windows e Kit Pendrive Plug & Play',
+    desc: 'Roda no Windows sem instalador nem permissão de administrador e gera kits USB com scripts para Windows, Linux e macOS copiando a biblioteca offline.',
+    meta: 'Sem admin / sem root / sem sudo',
+  },
+];
+
+function initFeatureCatalog() {
+  const listEl = document.getElementById('feature-catalog-list');
+  const countEl = document.getElementById('feature-count');
+  const emptyEl = document.getElementById('feature-empty');
+  const searchInput = document.getElementById('feature-search');
+  const clearBtn = document.getElementById('feature-clear-btn');
+  const pills = Array.from(document.querySelectorAll('[data-feature-cat]'));
+
+  if (!listEl) return;
+
+  let activeCat = 'all';
+  let query = '';
+
+  const normalize = (str) =>
+    String(str || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+
   const render = () => {
-    const w = canvas.clientWidth;
-    const h = canvas.clientHeight;
-    ctx.clearRect(0, 0, w, h);
+    const q = normalize(query.trim());
+    const filtered = FEATURES_CATALOG.filter((item) => {
+      const catOk = activeCat === 'all' || item.cat === activeCat;
+      if (!catOk) return false;
+      if (!q) return true;
+      const haystack = normalize(
+        `${item.title} ${item.desc} ${item.meta} ${FEATURE_CATEGORIES[item.cat] || ''}`,
+      );
+      return haystack.includes(q);
+    });
 
-    for (const b of beams) {
-      const x = b.xRatio * w;
-      const barH = b.heightRatio * h * 0.72;
-      const phase = Math.sin(tick * b.speed * 14 + b.offsetY * Math.PI * 2);
-      const y = (h * 0.08) + ((phase + 1) * 0.5) * (h * 0.36);
+    listEl.innerHTML = '';
 
-      const grad = ctx.createLinearGradient(x, y, x, y + barH);
-      grad.addColorStop(0, `rgba(${b.hue}, 0)`);
-      grad.addColorStop(0.5, `rgba(${b.hue}, ${b.alpha})`);
-      grad.addColorStop(1, `rgba(${b.hue}, 0)`);
+    for (const item of filtered) {
+      const card = document.createElement('article');
+      card.className = 'catalog-item';
 
-      ctx.fillStyle = grad;
-      ctx.fillRect(x, y, 2.2, barH);
+      const top = document.createElement('div');
+      top.className = 'catalog-item-top';
+
+      const title = document.createElement('h3');
+      title.className = 'catalog-item-title';
+      title.textContent = item.title;
+
+      const cat = document.createElement('span');
+      cat.className = 'catalog-item-cat';
+      cat.textContent = FEATURE_CATEGORIES[item.cat] || '';
+
+      top.append(title, cat);
+
+      const desc = document.createElement('p');
+      desc.className = 'catalog-item-desc';
+      desc.textContent = item.desc;
+
+      const meta = document.createElement('div');
+      meta.className = 'catalog-item-meta';
+      meta.textContent = item.meta;
+
+      card.append(top, desc, meta);
+      listEl.appendChild(card);
     }
 
-    if (!reduced) {
-      tick += 1;
-      window.requestAnimationFrame(render);
+    const total = FEATURES_CATALOG.length;
+    if (countEl) {
+      countEl.textContent = `Mostrando ${filtered.length} de ${total} funcionalidades`;
     }
+
+    const isEmpty = filtered.length === 0;
+    listEl.style.display = isEmpty ? 'none' : '';
+    if (emptyEl) emptyEl.classList.toggle('is-visible', isEmpty);
   };
 
-  resize();
-  window.addEventListener('resize', resize);
+  pills.forEach((pill) => {
+    pill.addEventListener('click', () => {
+      activeCat = pill.getAttribute('data-feature-cat') || 'all';
+      pills.forEach((p) => {
+        const active = p === pill;
+        p.classList.toggle('is-active', active);
+        p.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+      render();
+    });
+  });
+
+  if (searchInput) {
+    searchInput.addEventListener('input', (e) => {
+      query = e.target.value || '';
+      render();
+    });
+  }
+
+  if (clearBtn) {
+    clearBtn.addEventListener('click', () => {
+      query = '';
+      activeCat = 'all';
+      if (searchInput) searchInput.value = '';
+      pills.forEach((p) => {
+        const active = p.getAttribute('data-feature-cat') === 'all';
+        p.classList.toggle('is-active', active);
+        p.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+      render();
+      if (searchInput) searchInput.focus();
+    });
+  }
+
   render();
 }
 
-/* Pointer-tracking spotlight illumination + subtle 3D tilt across cards */
-function initSpotlightCards() {
-  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const cards = Array.from(document.querySelectorAll('.spotlight-card, .metric-box'));
-  for (const card of cards) {
-    card.addEventListener('pointermove', (e) => {
-      const rect = card.getBoundingClientRect();
-      const x = e.clientX - rect.left;
-      const y = e.clientY - rect.top;
-      card.style.setProperty('--mx', `${x}px`);
-      card.style.setProperty('--my', `${y}px`);
-      if (!reduced && rect.width > 0 && rect.height > 0) {
-        const nx = (x / rect.width - 0.5) * 2;
-        const ny = (y / rect.height - 0.5) * 2;
-        card.style.setProperty('--rx', `${(-ny * 4.5).toFixed(2)}deg`);
-        card.style.setProperty('--ry', `${(nx * 5.2).toFixed(2)}deg`);
-      }
-    });
-    card.addEventListener('pointerleave', () => {
-      card.style.setProperty('--rx', '0deg');
-      card.style.setProperty('--ry', '0deg');
-    });
-  }
-}
-
-/* Interactive 3D Scroll Companion (travels smoothly along page scroll) */
-function initScroll3DCompanion() {
-  const canvas = document.getElementById('scroll-3d-canvas');
-  if (!(canvas instanceof HTMLCanvasElement)) return () => {};
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return () => {};
-
-  const stageLabelEl = document.getElementById('companion-stage-label');
-  const depthLabelEl = document.getElementById('companion-depth-label');
-  const pulseBtn = document.getElementById('companion-pulse-btn');
-  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-  const STAGES = [
-    { at: 0.0, label: 'Núcleo 3D • Visão Geral', rgb: [59, 130, 246] },
-    { at: 0.2, label: 'Núcleo 3D • Downloads', rgb: [34, 211, 238] },
-    { at: 0.42, label: 'Núcleo 3D • Como Funciona', rgb: [16, 185, 129] },
-    { at: 0.65, label: 'Núcleo 3D • Equipes Master', rgb: [139, 92, 246] },
-    { at: 0.85, label: 'Núcleo 3D • Benefícios & Futuro', rgb: [245, 158, 11] },
-  ];
-
-  // Octahedral 3D crystal vertices & faces
-  const OCT_VERTS = [
-    [0, -1, 0],
-    [0.95, 0, 0],
-    [0, 0, 0.95],
-    [-0.95, 0, 0],
-    [0, 0, -0.95],
-    [0, 1, 0],
-  ];
-  const OCT_FACES = [
-    [0, 1, 2],
-    [0, 2, 3],
-    [0, 3, 4],
-    [0, 4, 1],
-    [5, 2, 1],
-    [5, 3, 2],
-    [5, 4, 3],
-    [5, 1, 4],
-  ];
-
-  const SATELLITES = [
-    { label: 'WIN', orbitR: 1.55, speed: 0.9, phase: 0, tiltX: 0.55, color: '#60a5fa' },
-    { label: 'APK', orbitR: 1.78, speed: 0.72, phase: 2.1, tiltX: -0.65, color: '#34d399' },
-    { label: 'LNX', orbitR: 1.65, speed: 1.05, phase: 4.2, tiltX: 0.25, color: '#22d3ee' },
-  ];
-
-  const burstParticles = [];
-  let vw = window.innerWidth;
-  let vh = window.innerHeight;
-  let targetScroll = 0;
-  let smoothScroll = 0;
-  let lastScrollY = window.scrollY;
-  let scrollVel = 0;
-  let pulseBoost = 0;
-  let time = 0;
-  let lastStageText = '';
-  let lastDepthPct = -1;
-
-  const updateScrollTarget = () => {
-    const curY = window.scrollY || 0;
-    const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
-    const vel = Math.min(0.18, Math.abs(curY - lastScrollY) * 0.0008);
-    scrollVel = Math.max(scrollVel, vel);
-    lastScrollY = curY;
-    targetScroll = Math.max(0, Math.min(1, curY / maxScroll));
-  };
-
-  const resize = () => {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    vw = window.innerWidth;
-    vh = window.innerHeight;
-    canvas.width = Math.max(1, Math.floor(vw * dpr));
-    canvas.height = Math.max(1, Math.floor(vh * dpr));
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    updateScrollTarget();
-  };
-
-  const triggerBurst = () => {
-    pulseBoost = 1;
-    for (let i = 0; i < 16; i++) {
-      const theta = Math.random() * Math.PI * 2;
-      const phi = (Math.random() - 0.5) * Math.PI;
-      const spd = 0.025 + Math.random() * 0.045;
-      burstParticles.push({
-        x: 0,
-        y: 0,
-        z: 0,
-        vx: Math.cos(theta) * Math.cos(phi) * spd,
-        vy: Math.sin(phi) * spd,
-        vz: Math.sin(theta) * Math.cos(phi) * spd,
-        life: 1,
-      });
-    }
-  };
-
-  if (pulseBtn) {
-    pulseBtn.addEventListener('click', () => {
-      triggerBurst();
-      showToast('Pulso 3D enviado entre os dispositivos!');
-    });
-  }
-
-  const rotatePoint = ([x, y, z], rx, ry, rz) => {
-    const cy = Math.cos(ry);
-    const sy = Math.sin(ry);
-    const x1 = x * cy - z * sy;
-    const z1 = x * sy + z * cy;
-
-    const cx = Math.cos(rx);
-    const sx = Math.sin(rx);
-    const y2 = y * cx - z1 * sx;
-    const z2 = y * sx + z1 * cx;
-
-    const cz = Math.cos(rz);
-    const sz = Math.sin(rz);
-    const x3 = x1 * cz - y2 * sz;
-    const y3 = x1 * sz + y2 * cz;
-
-    return [x3, y3, z2];
-  };
-
-  const projectPoint = ([x, y, z], cx, cy, scale) => {
-    const fov = 4.6;
-    const zOffset = fov / Math.max(1.2, fov + z);
-    return {
-      x: cx + x * scale * zOffset,
-      y: cy + y * scale * zOffset,
-      z,
-      scale: zOffset,
-    };
-  };
-
-  const samplePalette = (p) => {
-    for (let i = 0; i < STAGES.length - 1; i++) {
-      const a = STAGES[i];
-      const b = STAGES[i + 1];
-      if (p >= a.at && p <= b.at) {
-        const t = (p - a.at) / Math.max(0.001, b.at - a.at);
-        return {
-          label: p > a.at + (b.at - a.at) * 0.55 ? b.label : a.label,
-          rgb: a.rgb.map((v, idx) => Math.round(v + (b.rgb[idx] - v) * t)),
-        };
-      }
-    }
-    const last = STAGES[STAGES.length - 1];
-    return { label: last.label, rgb: last.rgb };
-  };
-
-  const drawFrame = () => {
-    ctx.clearRect(0, 0, vw, vh);
-    smoothScroll += (targetScroll - smoothScroll) * (reduced ? 1 : 0.085);
-    scrollVel *= 0.91;
-    pulseBoost *= 0.93;
-    if (!reduced) {
-      time += 0.016 + scrollVel * 0.35 + pulseBoost * 0.04;
-    }
-
-    const p = smoothScroll;
-    const palette = samplePalette(p);
-    const [r, g, b] = palette.rgb;
-    const depthPct = Math.round(p * 100);
-    if (stageLabelEl && lastStageText !== palette.label) {
-      lastStageText = palette.label;
-      stageLabelEl.textContent = palette.label;
-    }
-    if (depthLabelEl && lastDepthPct !== depthPct) {
-      lastDepthPct = depthPct;
-      depthLabelEl.textContent = `${depthPct}%`;
-    }
-
-    // Companion travels gracefully across screen edges alongside vertical scroll
-    const mobile = vw < 760;
-    const swing = Math.sin(p * Math.PI * 2.4 + 0.65);
-    const centerX = mobile ? vw * (0.5 + swing * 0.25) : vw * (0.5 + swing * 0.36);
-    const centerY = vh * (0.28 + Math.sin(p * Math.PI * 1.5) * 0.16 + p * 0.34);
-    const baseScale = (mobile ? 48 : 74) * (1 + pulseBoost * 0.14);
-
-    const rotX = 0.48 + p * Math.PI * 1.8 + Math.sin(time * 0.55) * 0.25;
-    const rotY = time * 0.72 + p * Math.PI * 4.5;
-    const rotZ = Math.cos(time * 0.35) * 0.22 + p * 0.9;
-
-    // Soft ambient aura behind the 3D crystal
-    const aura = ctx.createRadialGradient(centerX, centerY, 4, centerX, centerY, baseScale * 2.4);
-    aura.addColorStop(0, `rgba(${r}, ${g}, ${b}, ${0.24 + pulseBoost * 0.18})`);
-    aura.addColorStop(0.55, `rgba(${r}, ${g}, ${b}, 0.07)`);
-    aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.fillStyle = aura;
-    ctx.beginPath();
-    ctx.arc(centerX, centerY, baseScale * 2.4, 0, Math.PI * 2);
-    ctx.fill();
-
-    // 3 Gyroscopic 3D orbital rings
-    for (let ringIdx = 0; ringIdx < 3; ringIdx++) {
-      const radius = 1.32 + ringIdx * 0.22;
-      const tiltA = rotX + ringIdx * 0.85;
-      const tiltB = rotY * (ringIdx % 2 === 0 ? 0.65 : -0.5) + ringIdx * 1.1;
-      ctx.beginPath();
-      const segs = 44;
-      for (let s = 0; s <= segs; s++) {
-        const ang = (s / segs) * Math.PI * 2;
-        const pt3 = rotatePoint([Math.cos(ang) * radius, 0, Math.sin(ang) * radius], tiltA, tiltB, rotZ);
-        const pt2 = projectPoint(pt3, centerX, centerY, baseScale);
-        if (s === 0) ctx.moveTo(pt2.x, pt2.y);
-        else ctx.lineTo(pt2.x, pt2.y);
-      }
-      ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, ${0.28 - ringIdx * 0.06 + pulseBoost * 0.25})`;
-      ctx.lineWidth = ringIdx === 0 ? 1.5 : 1;
-      ctx.stroke();
-    }
-
-    // Painter-sorted 3D Crystal Faces
-    const transformedVerts = OCT_VERTS.map((v) => rotatePoint(v, rotX, rotY, rotZ));
-    const projectedVerts = transformedVerts.map((v) => projectPoint(v, centerX, centerY, baseScale));
-    const sortedFaces = OCT_FACES.map((face) => {
-      const avgZ = (transformedVerts[face[0]][2] + transformedVerts[face[1]][2] + transformedVerts[face[2]][2]) / 3;
-      const light = Math.max(0.2, Math.min(1, 0.55 - avgZ * 0.45));
-      return { face, avgZ, light };
-    }).sort((a, bFace) => bFace.avgZ - a.avgZ);
-
-    for (const item of sortedFaces) {
-      const p0 = projectedVerts[item.face[0]];
-      const p1 = projectedVerts[item.face[1]];
-      const p2 = projectedVerts[item.face[2]];
-      ctx.beginPath();
-      ctx.moveTo(p0.x, p0.y);
-      ctx.lineTo(p1.x, p1.y);
-      ctx.lineTo(p2.x, p2.y);
-      ctx.closePath();
-      ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${(0.12 + item.light * 0.24).toFixed(3)})`;
-      ctx.fill();
-      ctx.strokeStyle = `rgba(224, 242, 254, ${(0.25 + item.light * 0.45).toFixed(3)})`;
-      ctx.lineWidth = 1.1;
-      ctx.stroke();
-    }
-
-    // 3 Orbiting 3D Device Satellites
-    for (const sat of SATELLITES) {
-      const ang = time * sat.speed + sat.phase + p * Math.PI * 3;
-      const sx = Math.cos(ang) * sat.orbitR;
-      const sz = Math.sin(ang) * sat.orbitR;
-      const sy = Math.sin(ang * 2) * 0.28;
-      const rPt = rotatePoint([sx, sy, sz], rotX * 0.5 + sat.tiltX, rotY * 0.25, 0.15);
-      const p2 = projectPoint(rPt, centerX, centerY, baseScale);
-
-      ctx.beginPath();
-      ctx.moveTo(centerX, centerY);
-      ctx.lineTo(p2.x, p2.y);
-      ctx.strokeStyle = `rgba(${r}, ${g}, ${b}, 0.2)`;
-      ctx.lineWidth = 1;
-      ctx.stroke();
-
-      const nodeR = Math.max(4.5, 7 * p2.scale);
-      ctx.beginPath();
-      ctx.arc(p2.x, p2.y, nodeR, 0, Math.PI * 2);
-      ctx.fillStyle = sat.color;
-      ctx.fill();
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
-
-      ctx.font = `700 ${Math.round(9 * p2.scale)}px "JetBrains Mono", monospace`;
-      ctx.fillStyle = 'rgba(241, 245, 249, 0.85)';
-      ctx.textAlign = 'center';
-      ctx.fillText(sat.label, p2.x, p2.y - nodeR - 4);
-    }
-
-    // 3D Energy Burst Particles
-    for (let i = burstParticles.length - 1; i >= 0; i--) {
-      const pt = burstParticles[i];
-      pt.x += pt.vx;
-      pt.y += pt.vy;
-      pt.z += pt.vz;
-      pt.life -= 0.025;
-      if (pt.life <= 0) {
-        burstParticles.splice(i, 1);
-        continue;
-      }
-      const p2 = projectPoint([pt.x, pt.y, pt.z], centerX, centerY, baseScale);
-      ctx.beginPath();
-      ctx.arc(p2.x, p2.y, 2.5 * p2.scale * pt.life, 0, Math.PI * 2);
-      ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${pt.life.toFixed(2)})`;
-      ctx.fill();
-    }
-
-    if (!reduced) {
-      window.requestAnimationFrame(drawFrame);
-    }
-  };
-
-  resize();
-  window.addEventListener('resize', resize);
-  window.addEventListener('scroll', updateScrollTarget, { passive: true });
-  drawFrame();
-  if (reduced) {
-    window.addEventListener('scroll', drawFrame, { passive: true });
-  }
-
-  return triggerBurst;
-}
-
-/* Interactive controls on Hero SVG & Drive Master Luiz toggle */
-function initInteractiveDiagrams(trigger3DPulse) {
-  const simBtns = Array.from(document.querySelectorAll('.sim-btn'));
-  const heroSvg = document.getElementById('hero-sync-svg');
-  const hubSub = document.getElementById('hero-hub-sub');
-  const hubPillRect = document.getElementById('hero-hub-pill-rect');
-  const hubPillText = document.getElementById('hero-hub-pill-text');
-  const anaSub = document.getElementById('hero-ana-sub');
-  const joaoSub = document.getElementById('hero-joao-sub');
-
-  const applySimMode = (mode) => {
-    simBtns.forEach((b) => b.classList.toggle('is-active', b.getAttribute('data-sim-action') === mode));
-    trigger3DPulse();
-    if (!heroSvg) return;
-
-    const flowLines = heroSvg.querySelectorAll('.svg-dash-flow');
-    flowLines.forEach((el) => {
-      el.classList.add('svg-dash-flow--fast');
-      window.setTimeout(() => el.classList.remove('svg-dash-flow--fast'), 1800);
-    });
-
-    if (mode === 'sync') {
-      if (hubSub) hubSub.textContent = 'Sua conta Google Drive';
-      if (hubPillRect) hubPillRect.setAttribute('fill', 'rgba(16,185,129,0.22)');
-      if (hubPillText) {
-        hubPillText.textContent = 'Enviando agora • Em tempo real';
-        hubPillText.setAttribute('fill', '#6ee7b7');
-      }
-      if (anaSub) anaSub.textContent = 'Enviando fotos novas';
-      if (joaoSub) joaoSub.textContent = 'Enviado por: João';
-      showToast('Simulação: enviando arquivos entre todos os aparelhos!');
-    } else if (mode === 'guard') {
-      if (hubSub) hubSub.textContent = 'Trava automática ativada';
-      if (hubPillRect) hubPillRect.setAttribute('fill', 'rgba(245,158,11,0.28)');
-      if (hubPillText) {
-        hubPillText.textContent = 'Arquivo 6,2 GB barrado (> 4 GB)';
-        hubPillText.setAttribute('fill', '#fde68a');
-      }
-      showToast('Trava 4 GB: arquivo gigante bloqueado antes de gastar sua internet!');
-    } else if (mode === 'team') {
-      if (hubSub) hubSub.textContent = 'Grupo Drive Master ativo';
-      if (hubPillRect) hubPillRect.setAttribute('fill', 'rgba(139,92,246,0.26)');
-      if (hubPillText) {
-        hubPillText.textContent = 'Remetente identificado por item';
-        hubPillText.setAttribute('fill', '#ddd6fe');
-      }
-      if (anaSub) anaSub.textContent = 'Enviado por: Ana (Album.zip)';
-      if (joaoSub) joaoSub.textContent = 'Recebido de: João (Contrato.pdf)';
-      showToast('Drive Master: todos na pasta veem exatamente quem enviou cada arquivo!');
-    }
-  };
-
-  simBtns.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const mode = btn.getAttribute('data-sim-action');
-      if (mode) applySimMode(mode);
-    });
-  });
-
-  const NODE_MESSAGES = {
-    win: 'PC Windows: seus arquivos aparecem na pasta escolhida com aviso discreto perto do relógio.',
-    android: 'Celular Android: leve no bolso, sincroniza no Wi-Fi e avisa quando há atualização.',
-    linux: 'Notebook Linux: compatível com AppImage, .deb, .rpm e .pacman com todos os recursos.',
-    hub: 'DriveSync Hub: criptografia oficial do Google OAuth + cópia local protegida e trava de 4 GB.',
-    ana: 'Ana • Notebook: compartilhando fotos novas em tempo real com autoria identificada.',
-    joao: 'João • Celular: enviou documentos com etiqueta "Enviado por: João" visível na pasta.',
-    guests: 'Convidados entram em 1 clique usando código simples DS-XXXX-XXXX.',
-  };
-
-  document.querySelectorAll('[data-interactive-node]').forEach((node) => {
-    node.addEventListener('click', () => {
-      const key = node.getAttribute('data-interactive-node') || '';
-      trigger3DPulse();
-      if (NODE_MESSAGES[key]) {
-        showToast(NODE_MESSAGES[key]);
-      }
-    });
-  });
-
-  // Interactive Luiz Node inside Diagram 3 (Drive Master filter toggle!)
-  const luizNode = document.getElementById('svg-node-luiz');
-  if (luizNode) {
-    let luizAllowed = false;
-    const toggleLuiz = () => {
-      luizAllowed = !luizAllowed;
-      trigger3DPulse();
-      const rect = document.getElementById('svg-luiz-rect');
-      const avatar = document.getElementById('svg-luiz-avatar');
-      const title = document.getElementById('svg-luiz-title');
-      const sub = document.getElementById('svg-luiz-sub');
-      const arrow = document.getElementById('svg-path-luiz');
-      const sum2 = document.getElementById('svg-master-summary-2');
-
-      if (luizAllowed) {
-        if (rect) {
-          rect.setAttribute('stroke', '#10b981');
-          rect.removeAttribute('stroke-dasharray');
-        }
-        if (avatar) avatar.setAttribute('fill', '#059669');
-        if (title) title.textContent = 'Luiz (Aceito • Clique para pausar)';
-        if (sub) {
-          sub.textContent = 'Recebendo arquivos dele também';
-          sub.setAttribute('fill', '#6ee7b7');
-        }
-        if (arrow) {
-          arrow.setAttribute('stroke', '#34d399');
-          arrow.removeAttribute('stroke-dasharray');
-          arrow.setAttribute('marker-end', 'url(#g-green)');
-          arrow.classList.add('svg-dash-flow');
-        }
-        if (sum2) sum2.textContent = 'de João, Ana e Luiz, mostrando';
-        showToast('Luiz liberado no exemplo! Agora os arquivos dele descem para o seu PC.');
-      } else {
-        if (rect) {
-          rect.setAttribute('stroke', '#ef4444');
-          rect.setAttribute('stroke-dasharray', '4 3');
-        }
-        if (avatar) avatar.setAttribute('fill', '#b91c1c');
-        if (title) title.textContent = 'Luiz (Pausado • Clique aqui)';
-        if (sub) {
-          sub.textContent = 'Arquivos dele não descem no PC';
-          sub.setAttribute('fill', '#fca5a5');
-        }
-        if (arrow) {
-          arrow.setAttribute('stroke', '#f87171');
-          arrow.setAttribute('stroke-dasharray', '4 3');
-          arrow.setAttribute('marker-end', 'url(#g-red)');
-          arrow.classList.remove('svg-dash-flow');
-        }
-        if (sum2) sum2.textContent = 'de João e Ana, mostrando';
-        showToast('Luiz pausado no exemplo! Os arquivos dele ficam isolados no Drive.');
-      }
-    };
-
-    luizNode.addEventListener('click', toggleLuiz);
-    luizNode.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        toggleLuiz();
-      }
-    });
-  }
-}
+/* OS Detection Application & GitHub Releases Resolver */
+let activeResolvedAssets = {};
+let activeOS = detectOS();
 
 function applyDetectedOS(os, resolvedAssets = {}) {
+  activeOS = os;
   const primaryKey = primaryKeyForOS(os);
   const cfg = PLATFORM_ASSETS[primaryKey];
   const resolved = resolvedAssets[primaryKey];
   const url = resolved?.url || `${LATEST_DOWNLOAD_BASE}/${cfg.filename}`;
   const filename = resolved?.filename || cfg.filename;
-  const tag = resolvedAssets._tag || 'v0.6.0';
+  const tag = resolvedAssets._tag || 'v0.8.0';
 
   const heroBtn = document.getElementById('hero-download-btn');
   const heroLabel = document.getElementById('hero-download-label');
   const navBtn = document.getElementById('nav-download-btn');
   const hint = document.getElementById('hero-detected-hint');
+
+  const bannerTitle = document.getElementById('detected-os-banner-title');
+  const bannerDesc = document.getElementById('detected-os-banner-desc');
+  const bannerBtn = document.getElementById('detected-os-banner-btn');
+  const bannerLabel = document.getElementById('detected-os-banner-label');
 
   if (heroBtn) {
     heroBtn.setAttribute('href', url);
@@ -632,21 +1253,35 @@ function applyDetectedOS(os, resolvedAssets = {}) {
     navBtn.setAttribute('download', filename);
   }
   if (hint) {
-    hint.textContent = `${cfg.hint} • ${tag}`;
+    hint.textContent = `${cfg.hint} — ${tag}`;
+  }
+
+  if (bannerTitle && cfg.bannerTitle) bannerTitle.textContent = cfg.bannerTitle;
+  if (bannerDesc && cfg.bannerDesc) bannerDesc.textContent = cfg.bannerDesc;
+  if (bannerBtn) {
+    bannerBtn.setAttribute('href', url);
+    bannerBtn.setAttribute('download', filename);
+  }
+  if (bannerLabel) {
+    bannerLabel.textContent = cfg.heroLabel;
   }
 
   document.querySelectorAll('[data-platform-card]').forEach((card) => {
-    card.classList.toggle('is-recommended', card.getAttribute('data-platform-card') === os);
+    card.classList.toggle('is-recommended', card.getAttribute('data-platform-card') === cfg.cardKey);
   });
 }
 
-function bindInteractions() {
-  document.querySelectorAll('a[data-asset-key], #hero-download-btn, #nav-download-btn').forEach((link) => {
-    link.addEventListener('click', () => {
-      const file = link.getAttribute('download') || 'instalador';
-      showToast(`Baixando diretamente: ${file}`);
+function bindDownloadAndCopyInteractions() {
+  document
+    .querySelectorAll(
+      'a[data-asset-key], #hero-download-btn, #nav-download-btn, #detected-os-banner-btn',
+    )
+    .forEach((link) => {
+      link.addEventListener('click', () => {
+        const file = link.getAttribute('download') || 'instalador';
+        showToast(`Iniciando download direto: ${file}`);
+      });
     });
-  });
 
   document.querySelectorAll('[data-copy]').forEach((btn) => {
     btn.addEventListener('click', async () => {
@@ -654,15 +1289,15 @@ function bindInteractions() {
       if (!text) return;
       try {
         await navigator.clipboard.writeText(text);
-        showToast('Link copiado para a área de transferência');
+        showToast('Link copiado para a área de transferência.');
       } catch {
-        // Ignore clipboard errors
+        showToast('Não foi possível acessar a área de transferência.');
       }
     });
   });
 }
 
-async function resolveLatestRelease(os) {
+async function resolveLatestRelease() {
   let release = null;
   try {
     const cachedRaw = sessionStorage.getItem(CACHE_KEY);
@@ -690,13 +1325,13 @@ async function resolveLatestRelease(os) {
         }
       }
     } catch {
-      // Fallback stays on latest/download links
+      // Fallback stays on releases/latest/download links
     }
   }
 
   if (!release || !Array.isArray(release.assets)) return;
 
-  const tag = release.tag_name || 'v0.6.0';
+  const tag = release.tag_name || 'v0.8.0';
   document.querySelectorAll('[data-release-tag]').forEach((el) => {
     el.textContent = tag;
   });
@@ -719,18 +1354,26 @@ async function resolveLatestRelease(os) {
 
     const sizeEl = document.querySelector(`[data-size-label="${key}"]`);
     if (sizeEl && cfg.baseLabel && asset.size) {
-      sizeEl.textContent = `${cfg.baseLabel} • ${formatSizeMb(asset.size)}`;
+      sizeEl.textContent = `${cfg.baseLabel} | ${formatSizeMb(asset.size)}`;
     }
   });
 
-  applyDetectedOS(os, resolvedMap);
+  activeResolvedAssets = resolvedMap;
+  applyDetectedOS(activeOS, activeResolvedAssets);
 }
 
-const currentOS = detectOS();
-initLightCurtain();
-initSpotlightCards();
-const trigger3DPulse = initScroll3DCompanion();
-initInteractiveDiagrams(trigger3DPulse);
-bindInteractions();
-applyDetectedOS(currentOS);
-void resolveLatestRelease(currentOS);
+/* Bootstrap */
+initMobileNav();
+initHeroWorkbench();
+initStreamingLab(activeOS);
+initMemoryProfiles();
+initMasterDiagram();
+initFeatureCatalog();
+bindDownloadAndCopyInteractions();
+applyDetectedOS(activeOS, activeResolvedAssets);
+void refineMacArchAsync(activeOS, (refined) => {
+  if (refined !== activeOS) {
+    applyDetectedOS(refined, activeResolvedAssets);
+  }
+});
+void resolveLatestRelease();

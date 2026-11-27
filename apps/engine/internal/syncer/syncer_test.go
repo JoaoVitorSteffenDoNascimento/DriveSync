@@ -661,3 +661,140 @@ func TestCleanSelfNestedDuplicatesPreventsCascadingCopies(t *testing.T) {
 		t.Fatalf("esperava apenas 2 arquivos no Drive, obtido %+v", remoteEntries)
 	}
 }
+
+func TestLargeLibraryFolderSyncsISOAndHigherLimit(t *testing.T) {
+	store, md, sy, localDir := setupTestEnv(t)
+
+	// Limite global bem pequeno (100 bytes), mas pasta gamer com AllowLargeFiles=true e limite próprio de 1024 bytes
+	st, _ := store.GetSettings()
+	st.MaxUploadBytes = 100
+	if err := store.SaveSettings(st); err != nil {
+		t.Fatal(err)
+	}
+
+	folder := config.SyncFolderConfig{
+		ID:               "gamer-lib-1",
+		Name:             "Biblioteca Gamer",
+		LocalPath:        localDir,
+		RemoteFolderID:   "remote-gamer",
+		RemoteFolderName: "Biblioteca Gamer",
+		Kind:             config.FolderKindMaster,
+		Direction:        config.DirectionBidirectional,
+		OnRemoteDelete:   config.RemoteDeleteKeepLocal,
+		OnLocalDelete:    config.LocalDeleteIgnore,
+		SenderPolicy:     config.SenderPolicy{Mode: config.SenderModeAll, UnknownSenderAction: "allow"},
+		AllowLargeFiles:  true,
+		MaxFileBytes:     1024,
+	}
+	if err := store.UpsertFolder(folder); err != nil {
+		t.Fatal(err)
+	}
+
+	// .iso de 400 bytes (> 100 bytes globais, <= 1024 bytes da pasta grande) -> DEVE sincronizar!
+	if err := os.WriteFile(filepath.Join(localDir, "supertuxkart.iso"), make([]byte, 400), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// .tmp -> DEVE continuar ignorado!
+	if err := os.WriteFile(filepath.Join(localDir, "rascunho.tmp"), []byte("tmp"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// arquivo de 2048 bytes (> 1024 bytes da pasta grande) -> DEVE ser bloqueado!
+	if err := os.WriteFile(filepath.Join(localDir, "muito_grande.iso"), make([]byte, 2048), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := sy.SyncFolder(context.Background(), folder.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	entries, _, _ := md.ListTree(context.Background(), folder.RemoteFolderID)
+	if len(entries) != 1 || entries[0].RelativePath != "supertuxkart.iso" {
+		t.Fatalf("esperava apenas supertuxkart.iso enviado na pasta grande, obtido: %+v", entries)
+	}
+
+	blocked, err := store.ListBlockedFiles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(blocked) != 1 || blocked[0].RelativePath != "muito_grande.iso" {
+		t.Fatalf("esperava muito_grande.iso bloqueado, obtido: %+v", blocked)
+	}
+}
+
+type deltaMockDrive struct {
+	*mockDrive
+	listTreeCalls int
+	hasChanged    bool
+	tokenSeq      int
+}
+
+func (d *deltaMockDrive) ListTree(ctx context.Context, rootFolderID string) ([]drive.RemoteEntry, bool, error) {
+	d.mu.Lock()
+	d.listTreeCalls++
+	d.mu.Unlock()
+	return d.mockDrive.ListTree(ctx, rootFolderID)
+}
+
+func (d *deltaMockDrive) GetStartPageToken(context.Context) (string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.tokenSeq++
+	return fmt.Sprintf("tok-%d", d.tokenSeq), nil
+}
+
+func (d *deltaMockDrive) HasChanges(_ context.Context, _ string) (bool, string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.tokenSeq++
+	return d.hasChanged, fmt.Sprintf("tok-%d", d.tokenSeq), nil
+}
+
+func TestSyncAllSmartSkipsListTreeWhenNoChanges(t *testing.T) {
+	store, md, _, localDir := setupTestEnv(t)
+	dmd := &deltaMockDrive{mockDrive: md, hasChanged: false}
+	sy := New(store, dmd, nil)
+
+	folder := config.SyncFolderConfig{
+		ID:               "delta-folder-1",
+		Name:             "Saves Delta",
+		LocalPath:        localDir,
+		RemoteFolderID:   "rem-delta-1",
+		RemoteFolderName: "Saves Delta",
+		Kind:             config.FolderKindPersonal,
+		Direction:        config.DirectionBidirectional,
+		OnRemoteDelete:   config.RemoteDeleteKeepLocal,
+		OnLocalDelete:    config.LocalDeleteIgnore,
+		SenderPolicy:     config.SenderPolicy{Mode: config.SenderModeAll, UnknownSenderAction: "allow"},
+	}
+	if err := store.UpsertFolder(folder); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(localDir, "slot1.sav"), []byte("save-data-1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1ª chamada: inicializa token e sincroniza 1 vez
+	if !sy.SyncAllSmart(context.Background()) {
+		t.Fatal("1ª chamada SyncAllSmart deveria executar sync inicial")
+	}
+	if dmd.listTreeCalls != 1 {
+		t.Fatalf("esperava 1 ListTree na rodada inicial, obtido %d", dmd.listTreeCalls)
+	}
+
+	// 2ª chamada sem mudanças remotas nem locais -> DEVE pular ListTree (0 chamadas extras!)
+	if sy.SyncAllSmart(context.Background()) {
+		t.Fatal("2ª chamada SyncAllSmart sem alterações deveria retornar false")
+	}
+	if dmd.listTreeCalls != 1 {
+		t.Fatalf("Delta Sync falhou: ListTree não deveria ter sido chamado novamente, obtido %d", dmd.listTreeCalls)
+	}
+
+	// 3ª chamada após sinalização de mudança remota -> DEVE rodar ListTree novamente
+	dmd.hasChanged = true
+	if !sy.SyncAllSmart(context.Background()) {
+		t.Fatal("3ª chamada SyncAllSmart com mudança remota deveria sincronizar")
+	}
+	if dmd.listTreeCalls != 2 {
+		t.Fatalf("esperava 2 chamadas ListTree após mudança remota, obtido %d", dmd.listTreeCalls)
+	}
+}

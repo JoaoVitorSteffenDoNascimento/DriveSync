@@ -1,6 +1,7 @@
 import {
   GITHUB_LATEST_DOWNLOAD_BASE,
   GITHUB_RELEASES_URL,
+  LARGE_LIBRARY_MAX_UPLOAD_BYTES,
   MAX_UPLOAD_BYTES,
   computeAndroidVersionCode,
 } from './constants.js';
@@ -31,6 +32,27 @@ export function isUploadWithinLimit(
 ): boolean {
   if (!Number.isFinite(sizeBytes) || sizeBytes < 0) return false;
   return sizeBytes <= Math.min(maxBytes, MAX_UPLOAD_BYTES);
+}
+
+/**
+ * Valida se o arquivo respeita o limite configurado da pasta:
+ * - Padrão: teto rígido de 4 GiB (`MAX_UPLOAD_BYTES`).
+ * - Modo Biblioteca Grande (`allowLargeFiles: true`): teto de até 32 GiB (`LARGE_LIBRARY_MAX_UPLOAD_BYTES`).
+ */
+export function isFolderUploadWithinLimit(
+  sizeBytes: number,
+  allowLargeFiles: boolean = false,
+  maxBytes?: number,
+): boolean {
+  if (!Number.isFinite(sizeBytes) || sizeBytes < 0) return false;
+  const hardCeiling = allowLargeFiles ? LARGE_LIBRARY_MAX_UPLOAD_BYTES : MAX_UPLOAD_BYTES;
+  if (maxBytes !== undefined) {
+    if (!Number.isFinite(maxBytes) || maxBytes < 0) return false;
+    if (maxBytes > 0) {
+      return sizeBytes <= Math.min(maxBytes, hardCeiling);
+    }
+  }
+  return sizeBytes <= hardCeiling;
 }
 
 export function normalizeEmail(email: string | undefined | null): string {
@@ -67,8 +89,14 @@ export function validateCreateFolderInput(input: CreateFolderInput): string[] {
   if (!input.localPath.trim()) {
     errors.push('Escolha uma pasta no computador.');
   }
-  if (!input.remoteFolderId.trim()) {
+  const target = input.syncTarget ?? 'drive';
+  const needsDrive = target === 'drive' || target === 'drive_and_github';
+  const needsGitHub = target === 'github' || target === 'drive_and_github';
+  if (needsDrive && !input.remoteFolderId.trim()) {
     errors.push('Escolha uma pasta no Google Drive.');
+  }
+  if (needsGitHub && !(input.github?.cloneUrl?.trim() || input.github?.fullName?.trim())) {
+    errors.push('Escolha ou informe um repositório do GitHub.');
   }
   if (input.kind === 'master' && input.senderPolicy.mode === 'allowlist') {
     const allowedCount = input.senderPolicy.rules.filter((r) => r.allowed).length;
@@ -169,6 +197,10 @@ export function formatStoragePath(rawPath: string | undefined | null): string {
   if (linuxHome) {
     return `~${linuxHome[1] || ''}`;
   }
+  const macHome = /^\/Users\/[^/]+(\/.*)?$/.exec(input);
+  if (macHome) {
+    return `~${macHome[1] || ''}`;
+  }
   const winHome = /^[A-Za-z]:\\Users\\[^\\]+(\\.*)?$/.exec(input);
   if (winHome) {
     return `~${winHome[1] || ''}`;
@@ -183,6 +215,7 @@ const PLATFORM_DEFAULT_INSTALLERS: Record<
   android: { extPattern: /\.apk$/i, fallbackName: 'DriveSync-Android.apk' },
   windows: { extPattern: /\.exe$/i, fallbackName: 'DriveSync-Setup-Windows-x64.exe' },
   linux: { extPattern: /\.AppImage$/i, fallbackName: 'DriveSync-Linux-x64.AppImage' },
+  macos: { extPattern: /\.dmg$/i, fallbackName: 'DriveSync-macOS-arm64.dmg' },
 };
 
 /** Normaliza uma string de versão para o formato SemVer `MAJOR.MINOR.PATCH`. */
@@ -238,9 +271,16 @@ export function parseGitHubReleaseForPlatform(
   const latestVersion = normalizeSemVer(typeof payload.tag_name === 'string' ? payload.tag_name : '');
   const spec = PLATFORM_DEFAULT_INSTALLERS[platform];
   const assets = Array.isArray(payload.assets) ? (payload.assets as GitHubReleaseAssetLike[]) : [];
-  const matchedAsset = assets.find(
-    (item) => typeof item?.name === 'string' && spec.extPattern.test(item.name),
-  );
+  const matchedAsset =
+    (platform === 'windows'
+      ? assets.find(
+          (item) =>
+            typeof item?.name === 'string' &&
+            spec.extPattern.test(item.name) &&
+            !/portable/i.test(item.name),
+        )
+      : undefined) ??
+    assets.find((item) => typeof item?.name === 'string' && spec.extPattern.test(item.name));
 
   const assetName =
     typeof matchedAsset?.name === 'string' && matchedAsset.name

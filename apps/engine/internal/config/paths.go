@@ -45,10 +45,13 @@ func StateDir() string {
 	if err != nil {
 		return os.TempDir()
 	}
-	if runtime.GOOS == "windows" {
+	switch runtime.GOOS {
+	case "windows":
 		if localAppData := os.Getenv("LOCALAPPDATA"); localAppData != "" {
 			return filepath.Join(localAppData, "DriveSync", "state")
 		}
+	case "darwin":
+		return filepath.Join(home, "Library", "Application Support", "DriveSync", "state")
 	}
 	return filepath.Join(home, ".local", "state")
 }
@@ -63,6 +66,8 @@ func DefaultDeviceName() string {
 		return fmt.Sprintf("%s (Windows)", host)
 	case "linux":
 		return fmt.Sprintf("%s (Linux)", host)
+	case "darwin":
+		return fmt.Sprintf("%s (macOS)", host)
 	default:
 		return fmt.Sprintf("%s (%s)", host, runtime.GOOS)
 	}
@@ -89,7 +94,7 @@ func DefaultSettings() AppSettings {
 		DeviceID:              NewID(),
 		DeviceName:            DefaultDeviceName(),
 		MaxUploadBytes:        MaxUploadBytes,
-		PollIntervalSeconds:   45,
+		PollIntervalSeconds:   15,
 		StartOnBoot:           false,
 		MinimizeToTray:        true,
 		EnableWaybarBridge:    runtime.GOOS == "linux",

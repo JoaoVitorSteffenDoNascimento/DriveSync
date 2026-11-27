@@ -10,8 +10,10 @@ for arg in "$@"; do
   esac
 done
 
-pkill -f "/home/brendha/.local/share/drivesync/[b]in/drivesyncd" >/dev/null 2>&1 || true
-pkill -f "/.local/share/drivesync/[a]pp" >/dev/null 2>&1 || true
+pkill -TERM -f "drivesync_ui\\.py" >/dev/null 2>&1 || true
+pkill -TERM -f "/.local/share/drivesync/app/bin/[d]rivesync-tray" >/dev/null 2>&1 || true
+pkill -TERM -f "/.local/share/drivesync/app/bin/[d]rivesyncd" >/dev/null 2>&1 || true
+pkill -TERM -f "/.local/share/drivesync/[a]pp" >/dev/null 2>&1 || true
 
 rm -rf "${XDG_DATA_HOME:-$HOME/.local/share}/drivesync"
 rm -f "$HOME/.local/bin/drivesync"

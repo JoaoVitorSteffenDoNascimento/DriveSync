@@ -1,0 +1,712 @@
+/* ============================================================================
+   DriveSync — Painel Gráfico de Branches & Commits (estilo Luna Modeler / ERD)
+   ============================================================================ */
+
+.content-fullbleed {
+  padding: 0;
+  max-width: none;
+  width: 100%;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.lm-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: calc(100vh - 58px);
+  height: calc(100vh - 58px);
+  background: #14161a;
+  color: #e6e8ec;
+  font-size: 12.5px;
+  user-select: none;
+}
+
+/* Ribbon / Toolbar Superior estilo Luna Modeler */
+.lm-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px;
+  background: #23262c;
+  border-bottom: 1px solid #32363f;
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+
+.lm-tool-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 10px;
+  margin-right: 6px;
+  border-right: 1px solid #343842;
+}
+
+.lm-tool-group:last-child {
+  border-right: none;
+  margin-right: 0;
+  margin-left: auto;
+}
+
+.lm-tool-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 56px;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: #cfd4de;
+  cursor: pointer;
+  font-size: 10.5px;
+  font-weight: 500;
+  transition: background 0.14s, border-color 0.14s, color 0.14s;
+  white-space: nowrap;
+}
+
+.lm-tool-btn:hover:not(:disabled) {
+  background: #30343d;
+  border-color: #424754;
+  color: #ffffff;
+}
+
+.lm-tool-btn.active {
+  background: #333c4f;
+  border-color: #4f7cff;
+  color: #93c5fd;
+}
+
+.lm-tool-btn.primary {
+  background: rgba(109, 74, 255, 0.22);
+  border-color: rgba(109, 74, 255, 0.55);
+  color: #d8ccff;
+}
+
+.lm-tool-btn.primary:hover:not(:disabled) {
+  background: rgba(109, 74, 255, 0.36);
+  color: #ffffff;
+}
+
+.lm-tool-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Corpo principal: Canvas + Painel Direito */
+.lm-workspace {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
+}
+
+.lm-canvas-wrap {
+  flex: 1;
+  position: relative;
+  overflow: auto;
+  background-color: #14161a;
+  background-image:
+    radial-gradient(rgba(255, 255, 255, 0.055) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+.lm-canvas-header {
+  position: sticky;
+  top: 14px;
+  left: 18px;
+  z-index: 6;
+  display: inline-flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 14px;
+  margin: 14px 0 0 18px;
+  border-radius: 8px;
+  background: rgba(20, 22, 26, 0.84);
+  backdrop-filter: blur(6px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  pointer-events: auto;
+}
+
+.lm-canvas-title {
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: #f3f4f6;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lm-canvas-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.lm-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid transparent;
+}
+
+.lm-pill-project {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(16, 185, 129, 0.4);
+  color: #6ee7b7;
+}
+
+.lm-pill-files {
+  background: rgba(148, 163, 184, 0.15);
+  border-color: rgba(148, 163, 184, 0.35);
+  color: #cbd5e1;
+}
+
+.lm-pill-security {
+  background: rgba(109, 74, 255, 0.18);
+  border-color: rgba(109, 74, 255, 0.45);
+  color: #c4b5fd;
+}
+
+.lm-pill-warn {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(245, 158, 11, 0.45);
+  color: #fcd34d;
+}
+
+.lm-stage {
+  position: relative;
+  min-width: 1220px;
+  min-height: 760px;
+  transform-origin: 0 0;
+}
+
+.lm-edges-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* Nó de Branch estilo Tabela PostgreSQL (Luna Modeler) */
+.lm-node {
+  position: absolute;
+  width: 286px;
+  background: #2b2e34;
+  border: 1px solid #484d57;
+  border-radius: 5px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48);
+  z-index: 3;
+  overflow: hidden;
+  transition: box-shadow 0.15s, border-color 0.15s;
+}
+
+.lm-node:hover {
+  border-color: #7c8598;
+}
+
+.lm-node.selected {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.45), 0 14px 34px rgba(0, 0, 0, 0.6);
+  z-index: 5;
+}
+
+.lm-node-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 12.5px;
+  cursor: grab;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+
+.lm-node-header:active {
+  cursor: grabbing;
+}
+
+.lm-node-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lm-node-kind {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.32);
+  color: #ffffff;
+  flex-shrink: 0;
+}
+
+.lm-node-body {
+  display: flex;
+  flex-direction: column;
+  background: #2b2e34;
+}
+
+/* Linhas internas estilo colunas SQL do Luna Modeler */
+.lm-row {
+  display: grid;
+  grid-template-columns: 16px 1fr auto;
+  align-items: center;
+  gap: 6px;
+  padding: 4.5px 9px;
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+  font-size: 11.5px;
+  color: #d6dae2;
+}
+
+.lm-row:nth-child(even) {
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.lm-row-pk {
+  background: rgba(250, 204, 21, 0.06);
+  color: #f8fafc;
+  font-weight: 600;
+}
+
+.lm-row-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lm-row-meta {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10.5px;
+  color: #9aa3b2;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.lm-nn {
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #e2e8f0;
+}
+
+.lm-nn-proj {
+  background: rgba(16, 185, 129, 0.24);
+  color: #6ee7b7;
+}
+
+.lm-nn-merge {
+  background: rgba(109, 74, 255, 0.3);
+  color: #d8b4fe;
+}
+
+.lm-nn-warn {
+  background: rgba(245, 158, 11, 0.26);
+  color: #fde68a;
+}
+
+.lm-nn-online {
+  background: rgba(34, 197, 94, 0.22);
+  color: #86efac;
+}
+
+.lm-node-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 9px;
+  background: #23262c;
+  border-top: 1px solid #3a3e48;
+  font-size: 10.5px;
+  color: #9ca3af;
+}
+
+/* Nó compacto de Merge Request / Votação (estilo blocos 'view' azuis/roxos do Luna Modeler) */
+.lm-mr-node {
+  position: absolute;
+  width: 214px;
+  background: #3f4bb8;
+  border: 1px solid #6b78f0;
+  border-radius: 4px;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+  z-index: 4;
+  cursor: pointer;
+  overflow: hidden;
+  transition: transform 0.12s, box-shadow 0.15s, border-color 0.15s;
+}
+
+.lm-mr-node:hover {
+  border-color: #a5b4fc;
+}
+
+.lm-mr-node.selected {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.55), 0 12px 28px rgba(0, 0, 0, 0.6);
+  z-index: 6;
+}
+
+.lm-mr-node.merged {
+  background: #14532d;
+  border-color: #22c55e;
+}
+
+.lm-mr-node.rejected {
+  background: #7f1d1d;
+  border-color: #f87171;
+}
+
+.lm-mr-top {
+  padding: 4px 8px;
+  background: rgba(0, 0, 0, 0.24);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: #e0e7ff;
+  cursor: grab;
+}
+
+.lm-mr-body {
+  padding: 7px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.lm-mr-title {
+  font-weight: 700;
+  font-size: 12px;
+  color: #ffffff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lm-mr-votes {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: #e0e7ff;
+}
+
+/* Painel Lateral Direito — DETALHES DO DIAGRAMA (igualzinho ao Luna Modeler) */
+.lm-inspector {
+  width: 304px;
+  background: #23262c;
+  border-left: 1px solid #343842;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  overflow-y: auto;
+}
+
+.lm-inspector-head {
+  padding: 10px 14px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: #a1a8b5;
+  border-bottom: 1px solid #32363f;
+  background: #1f2228;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.lm-inspector-section {
+  padding: 12px 14px;
+  border-bottom: 1px solid #30343d;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.lm-section-title {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #8f98a8;
+}
+
+.lm-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.lm-field label {
+  font-size: 11px;
+  color: #a5aebd;
+}
+
+.lm-input,
+.lm-select {
+  width: 100%;
+  padding: 6px 9px;
+  border-radius: 5px;
+  border: 1px solid #3c414d;
+  background: #1a1d22;
+  color: #f1f5f9;
+  font-size: 12px;
+}
+
+.lm-input:focus,
+.lm-select:focus {
+  outline: none;
+  border-color: #6d4aff;
+}
+
+/* Grade de bolinhas de cores igual ao Luna Modeler */
+.lm-color-grid {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 6px;
+  padding: 4px 0;
+}
+
+.lm-swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.14);
+  cursor: pointer;
+  padding: 0;
+  transition: transform 0.12s, border-color 0.12s;
+}
+
+.lm-swatch:hover {
+  transform: scale(1.14);
+  border-color: #ffffff;
+}
+
+.lm-swatch.active {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 2px #3b82f6;
+}
+
+.lm-toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #d6dae2;
+  cursor: pointer;
+}
+
+.lm-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 11px;
+  border-radius: 6px;
+  border: 1px solid #3f4452;
+  background: #2e323b;
+  color: #f1f5f9;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s;
+}
+
+.lm-btn:hover:not(:disabled) {
+  background: #3a3f4b;
+  border-color: #555c6e;
+}
+
+.lm-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.lm-btn-primary {
+  background: #5b45e0;
+  border-color: #6d55ff;
+  color: #ffffff;
+}
+
+.lm-btn-primary:hover:not(:disabled) {
+  background: #6d55ff;
+}
+
+.lm-btn-success {
+  background: #15803d;
+  border-color: #22c55e;
+  color: #ffffff;
+}
+
+.lm-btn-success:hover:not(:disabled) {
+  background: #16a34a;
+}
+
+.lm-btn-danger {
+  background: rgba(185, 28, 28, 0.25);
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #fca5a5;
+}
+
+.lm-commit-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.lm-commit-item {
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: #1b1e24;
+  border: 1px solid #30343e;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.lm-commit-hash {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10.5px;
+  color: #93c5fd;
+  font-weight: 700;
+}
+
+.lm-vote-bar {
+  height: 7px;
+  border-radius: 999px;
+  background: #16181d;
+  overflow: hidden;
+  border: 1px solid #323640;
+}
+
+.lm-vote-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #3b82f6, #22c55e);
+  transition: width 0.2s ease;
+}
+
+/* Barra Inferior de Abas estilo MAIN DIAGRAM | OTHER */
+.lm-bottom-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 10px;
+  height: 32px;
+  background: #1e2127;
+  border-top: 1px solid #32363f;
+  flex-shrink: 0;
+  overflow-x: auto;
+}
+
+.lm-diagram-tab {
+  height: 100%;
+  padding: 0 14px;
+  border: none;
+  border-right: 1px solid #2e323b;
+  background: transparent;
+  color: #9ca3af;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.lm-diagram-tab:hover {
+  color: #f3f4f6;
+  background: #272b33;
+}
+
+.lm-diagram-tab.active {
+  background: #2e333d;
+  color: #ffffff;
+  border-top: 2px solid #6d4aff;
+}
+
+.lm-banner-error {
+  margin: 8px 14px 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(239, 68, 68, 0.16);
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  color: #fecaca;
+  font-size: 11.5px;
+}
+
+.lm-banner-ok {
+  margin: 8px 14px 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(34, 197, 94, 0.16);
+  border: 1px solid rgba(74, 222, 128, 0.45);
+  color: #bbf7d0;
+  font-size: 11.5px;
+}
+
+/* Modal compacto dark */
+.lm-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.65);
+  display: grid;
+  place-items: center;
+  z-index: 60;
+  padding: 20px;
+}
+
+.lm-modal {
+  width: 100%;
+  max-width: 460px;
+  background: #23262c;
+  border: 1px solid #3f4552;
+  border-radius: 10px;
+  padding: 18px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+  color: #f1f5f9;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.lm-modal h3 {
+  margin: 0;
+  font-size: 15px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

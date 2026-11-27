@@ -1,47 +1,71 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Check,
+  ChevronRight,
+  Cloud,
+  Code2,
   Crown,
   Folder,
+  FolderArchive,
   FolderOpen,
   FolderPlus,
+  GitBranch,
   KeyRound,
   Lock,
+  Plus,
   Search,
   ShieldAlert,
   UserCheck,
   X,
+  Zap,
 } from 'lucide-react';
 import type {
   FolderKind,
+  FolderUsageMode,
+  GitHubAccountInfo,
+  GitHubRepoItem,
   LocalDeletePolicy,
   RemoteDeletePolicy,
   RemoteFolderItem,
   SenderPolicyMode,
   SyncDirection,
+  SyncTargetMode,
 } from '@drivesync/shared';
-import { validateCreateFolderInput } from '@drivesync/shared';
+import { LARGE_LIBRARY_MAX_UPLOAD_BYTES, validateCreateFolderInput } from '@drivesync/shared';
 import type { DaemonClient } from '../api/daemonClient';
 
 interface Props {
   client: DaemonClient;
   defaultOnRemoteDelete: RemoteDeletePolicy;
+  githubAccount?: GitHubAccountInfo;
   onClose: () => void;
   onCreated: () => Promise<void>;
 }
 
+const STEP_LABELS = ['1. Tipo', '2. Serviços', '3. Pastas & Repo', '4. Regras'];
+
 export const ConnectFolderWizard: React.FC<Props> = ({
   client,
   defaultOnRemoteDelete,
+  githubAccount,
   onClose,
   onCreated,
 }) => {
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
+
+  // Passo 1: Projeto vs Arquivos Pessoais + Pessoal / Master / Código
+  const [usageMode, setUsageMode] = useState<FolderUsageMode>('project');
+  const [kind, setKind] = useState<FolderKind>('master');
   const [joinByCode, setJoinByCode] = useState(false);
   const [codeInput, setCodeInput] = useState('');
   const [resolvingCode, setResolvingCode] = useState(false);
   const [resolvedInfo, setResolvedInfo] = useState<string | null>(null);
-  const [kind, setKind] = useState<FolderKind>('master');
-  const [name, setName] = useState('Drive Master');
+
+  // Passo 2: Onde conectar (Drive, GitHub ou Ambos)
+  const [syncTarget, setSyncTarget] = useState<SyncTargetMode>('drive_and_github');
+
+  // Passo 3: Local + Drive + GitHub
+  const [name, setName] = useState('Meu Projeto');
   const [localPath, setLocalPath] = useState('');
 
   const [driveTab, setDriveTab] = useState<'my_drive' | 'shared'>('my_drive');
@@ -49,10 +73,26 @@ export const ConnectFolderWizard: React.FC<Props> = ({
     { id: 'root', name: 'Meu Drive' },
   ]);
   const [driveFolders, setDriveFolders] = useState<RemoteFolderItem[]>([]);
+  const [driveSearch, setDriveSearch] = useState('');
   const [selectedDriveFolder, setSelectedDriveFolder] = useState<RemoteFolderItem | null>(null);
   const [newDriveFolderName, setNewDriveFolderName] = useState('');
   const [loadingDrive, setLoadingDrive] = useState(false);
 
+  // GitHub
+  const [ghInfo, setGhInfo] = useState<GitHubAccountInfo>(
+    githubAccount ?? { connected: false, authSource: 'none' },
+  );
+  const [ghTokenInput, setGhTokenInput] = useState('');
+  const [ghRepos, setGhRepos] = useState<GitHubRepoItem[]>([]);
+  const [ghSearch, setGhSearch] = useState('');
+  const [loadingGH, setLoadingGH] = useState(false);
+  const [selectedGHRepo, setSelectedGHRepo] = useState<GitHubRepoItem | null>(null);
+  const [manualGHRepo, setManualGHRepo] = useState('');
+  const [ghBranch, setGhBranch] = useState('main');
+  const [newGHRepoName, setNewGHRepoName] = useState('');
+  const [newGHPrivate, setNewGHPrivate] = useState(true);
+
+  // Passo 4: Regras
   const [direction, setDirection] = useState<SyncDirection>('bidirectional');
   const [onRemoteDelete, setOnRemoteDelete] = useState<RemoteDeletePolicy>(defaultOnRemoteDelete);
   const [onLocalDelete, setOnLocalDelete] = useState<LocalDeletePolicy>('ignore');
@@ -60,10 +100,13 @@ export const ConnectFolderWizard: React.FC<Props> = ({
   const [unknownSenderAction, setUnknownSenderAction] = useState<'allow' | 'block'>('allow');
   const [initialAllowedEmails, setInitialAllowedEmails] = useState('');
   const [initialBlockedEmails, setInitialBlockedEmails] = useState('');
+  const [allowLargeFiles, setAllowLargeFiles] = useState(false);
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const needsDrive = syncTarget === 'drive' || syncTarget === 'drive_and_github';
+  const needsGitHub = syncTarget === 'github' || syncTarget === 'drive_and_github';
   const currentDriveParent = driveParentStack[driveParentStack.length - 1];
 
   const loadDriveFolders = async () => {
@@ -82,22 +125,72 @@ export const ConnectFolderWizard: React.FC<Props> = ({
     }
   };
 
+  const loadGitHubRepos = async () => {
+    setLoadingGH(true);
+    try {
+      const status = await client.getGitHubStatus();
+      setGhInfo(status);
+      if (status.connected) {
+        const list = await client.listGitHubRepos();
+        setGhRepos(list);
+      }
+    } catch {
+      // ignora se GitHub não conectado ainda
+    } finally {
+      setLoadingGH(false);
+    }
+  };
+
   useEffect(() => {
-    if (step === 2 && !(joinByCode && selectedDriveFolder)) {
+    if (step === 3 && needsDrive && !(joinByCode && selectedDriveFolder)) {
       void loadDriveFolders();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [step, driveTab, currentDriveParent.id, joinByCode]);
+  }, [step, needsDrive, driveTab, currentDriveParent.id, joinByCode]);
+
+  useEffect(() => {
+    if (step === 3 && needsGitHub) {
+      void loadGitHubRepos();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, needsGitHub]);
+
+  const filteredDriveFolders = useMemo(() => {
+    const q = driveSearch.trim().toLowerCase();
+    if (!q) return driveFolders;
+    return driveFolders.filter((f) => f.name.toLowerCase().includes(q));
+  }, [driveFolders, driveSearch]);
+
+  const filteredGHRepos = useMemo(() => {
+    const q = ghSearch.trim().toLowerCase();
+    if (!q) return ghRepos;
+    return ghRepos.filter(
+      (r) =>
+        r.fullName.toLowerCase().includes(q) ||
+        (r.description || '').toLowerCase().includes(q),
+    );
+  }, [ghRepos, ghSearch]);
+
+  const handleChooseUsage = (mode: FolderUsageMode) => {
+    setUsageMode(mode);
+    if (mode === 'project') {
+      setSyncTarget('drive_and_github');
+      if (name === 'Minha Pasta Pessoal') setName('Meu Projeto');
+    } else {
+      setSyncTarget('drive');
+      if (name === 'Meu Projeto') setName('Minha Pasta Pessoal');
+    }
+  };
 
   const handleSelectKind = (nextKind: FolderKind) => {
     setJoinByCode(false);
     setKind(nextKind);
     if (nextKind === 'personal') {
-      setName('Minha Pasta Pessoal');
+      setName(usageMode === 'project' ? 'Meu Projeto Pessoal' : 'Minha Pasta Pessoal');
       setDirection('bidirectional');
       setSenderMode('all');
     } else {
-      setName('Drive Master Compartilhado');
+      setName(usageMode === 'project' ? 'Projeto Equipe (Master)' : 'Drive Master Compartilhado');
       setDirection('bidirectional');
       setOnRemoteDelete('keep_local');
       setOnLocalDelete('ignore');
@@ -128,7 +221,9 @@ export const ConnectFolderWizard: React.FC<Props> = ({
       setOnLocalDelete('ignore');
       setSenderMode('blocklist');
       setResolvedInfo(
-        `Pasta encontrada: ${res.remoteFolderName}${res.ownerEmail ? ` (Dono: ${res.ownerEmail})` : ''} — ${res.canWrite ? 'Leitura e escrita' : 'Somente leitura'}`,
+        `Pasta encontrada: ${res.remoteFolderName}${res.ownerEmail ? ` (Dono: ${res.ownerEmail})` : ''} — ${
+          res.canWrite ? 'Leitura e escrita' : 'Somente leitura'
+        }`,
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -140,7 +235,14 @@ export const ConnectFolderWizard: React.FC<Props> = ({
   const handleBrowseLocal = async () => {
     if (window.driveSyncDesktop) {
       const chosen = await window.driveSyncDesktop.selectLocalFolder();
-      if (chosen) setLocalPath(chosen);
+      if (chosen) {
+        setLocalPath(chosen);
+        const parts = chosen.replace(/\\/g, '/').split('/').filter(Boolean);
+        const base = parts[parts.length - 1];
+        if (base && (!name.trim() || name === 'Meu Projeto' || name === 'Minha Pasta Pessoal')) {
+          setName(base);
+        }
+      }
     }
   };
 
@@ -156,6 +258,69 @@ export const ConnectFolderWizard: React.FC<Props> = ({
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
+  };
+
+  const handleQuickConnectGH = async (useGhCli: boolean) => {
+    setError(null);
+    setLoadingGH(true);
+    try {
+      const info = useGhCli
+        ? await client.connectGitHub({ useGhCli: true })
+        : await client.connectGitHub({ token: ghTokenInput.trim() });
+      setGhInfo(info);
+      setGhTokenInput('');
+      const list = await client.listGitHubRepos();
+      setGhRepos(list);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoadingGH(false);
+    }
+  };
+
+  const handleQuickCreateGHRepo = async () => {
+    const trimmed = newGHRepoName.trim();
+    if (!trimmed) return;
+    setError(null);
+    setLoadingGH(true);
+    try {
+      const created = await client.createGitHubRepo({
+        name: trimmed,
+        private: newGHPrivate,
+      });
+      setNewGHRepoName('');
+      setSelectedGHRepo(created);
+      setManualGHRepo(created.fullName);
+      setGhBranch(created.defaultBranch || 'main');
+      const list = await client.listGitHubRepos();
+      setGhRepos(list);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoadingGH(false);
+    }
+  };
+
+  const buildGitHubLink = () => {
+    if (!needsGitHub) return undefined;
+    if (selectedGHRepo) {
+      return {
+        owner: selectedGHRepo.owner,
+        repo: selectedGHRepo.name,
+        fullName: selectedGHRepo.fullName,
+        cloneUrl: selectedGHRepo.cloneUrl,
+        htmlUrl: selectedGHRepo.htmlUrl,
+        branch: ghBranch.trim() || selectedGHRepo.defaultBranch || 'main',
+        private: selectedGHRepo.private,
+        autoCommit: true,
+      };
+    }
+    const raw = manualGHRepo.trim();
+    if (!raw) return undefined;
+    if (raw.startsWith('https://')) {
+      return { cloneUrl: raw, branch: ghBranch.trim() || 'main', autoCommit: true };
+    }
+    return { fullName: raw, branch: ghBranch.trim() || 'main', autoCommit: true };
   };
 
   const handleSubmit = async () => {
@@ -175,9 +340,12 @@ export const ConnectFolderWizard: React.FC<Props> = ({
     const payload = {
       name: name.trim(),
       localPath: localPath.trim(),
-      remoteFolderId: selectedDriveFolder?.id ?? '',
-      remoteFolderName: selectedDriveFolder?.name ?? '',
+      remoteFolderId: needsDrive ? (selectedDriveFolder?.id ?? '') : '',
+      remoteFolderName: needsDrive ? (selectedDriveFolder?.name ?? '') : '',
       kind,
+      usageMode,
+      syncTarget,
+      github: buildGitHubLink(),
       direction,
       onRemoteDelete,
       onLocalDelete,
@@ -186,6 +354,8 @@ export const ConnectFolderWizard: React.FC<Props> = ({
         unknownSenderAction,
         rules,
       },
+      allowLargeFiles,
+      maxFileBytes: allowLargeFiles ? LARGE_LIBRARY_MAX_UPLOAD_BYTES : undefined,
     };
 
     const errs = validateCreateFolderInput(payload);
@@ -207,16 +377,22 @@ export const ConnectFolderWizard: React.FC<Props> = ({
     }
   };
 
+  const canAdvanceStep3 =
+    Boolean(name.trim()) &&
+    Boolean(localPath.trim()) &&
+    (!needsDrive || Boolean(selectedDriveFolder)) &&
+    (!needsGitHub || Boolean(selectedGHRepo || manualGHRepo.trim()));
+
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Conectar Pasta">
-      <div className="modal-box">
-        <div className="page-header" style={{ marginBottom: 12 }}>
+      <div className="modal-box" style={{ maxWidth: 820, width: '94vw' }}>
+        <div className="page-header" style={{ marginBottom: 10 }}>
           <div>
             <h2 className="page-title" style={{ fontSize: 18 }}>
-              Conectar nova pasta — Passo {step} de 3
+              Conectar Pasta / Projeto
             </h2>
             <p className="page-subtitle">
-              Escolha a pasta do computador, a pasta do Drive e quem pode enviar arquivos.
+              Configure o tipo de pasta, escolha os serviços (Drive, GitHub ou ambos) e organize tudo em poucos cliques.
             </p>
           </div>
           <button type="button" className="btn btn-sm" onClick={onClose} aria-label="Fechar">
@@ -224,20 +400,99 @@ export const ConnectFolderWizard: React.FC<Props> = ({
           </button>
         </div>
 
+        {/* Stepper visual limpo */}
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(4, 1fr)',
+            gap: 8,
+            marginBottom: 14,
+          }}
+        >
+          {STEP_LABELS.map((label, idx) => {
+            const num = (idx + 1) as 1 | 2 | 3 | 4;
+            const active = step === num;
+            const done = step > num;
+            return (
+              <button
+                key={label}
+                type="button"
+                onClick={() => {
+                  if (num <= step) setStep(num);
+                }}
+                style={{
+                  padding: '7px 10px',
+                  borderRadius: 8,
+                  border: `1px solid ${active ? 'var(--primary)' : done ? 'var(--success)' : 'var(--border)'}`,
+                  background: active
+                    ? 'var(--primary-soft)'
+                    : done
+                      ? 'var(--success-soft)'
+                      : 'var(--surface-muted)',
+                  color: active ? 'var(--primary)' : done ? 'var(--success)' : 'var(--text-muted)',
+                  fontWeight: 700,
+                  fontSize: 12,
+                  cursor: num <= step ? 'pointer' : 'default',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                }}
+              >
+                {done && <Check size={13} />}
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </div>
+
         {error && <div className="alert-banner alert-error">{error}</div>}
 
+        {/* PASSO 1: Projeto vs Arquivos Pessoais + Pessoal / Master / Código */}
         {step === 1 && (
           <div>
-            <div className="choice-grid" style={{ marginBottom: 14 }}>
+            <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 8, color: 'var(--text-muted)' }}>
+              O QUE VOCÊ VAI GUARDAR NESTA PASTA?
+            </div>
+            <div className="choice-grid" style={{ marginBottom: 16 }}>
+              <button
+                type="button"
+                className={`choice-card ${usageMode === 'project' ? 'selected' : ''}`}
+                onClick={() => handleChooseUsage('project')}
+              >
+                <Code2 size={22} color="#8b5cf6" />
+                <strong>Projeto / Código / Equipe</strong>
+                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                  Habilita grafo visual de branches, commits, pasta pessoal isolada, votação ≥3 votos na main e conexão 1-clique com GitHub.
+                </span>
+              </button>
+
+              <button
+                type="button"
+                className={`choice-card ${usageMode === 'personal_files' ? 'selected' : ''}`}
+                onClick={() => handleChooseUsage('personal_files')}
+              >
+                <FolderArchive size={22} color="var(--primary)" />
+                <strong>Arquivos Pessoais / Backup</strong>
+                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                  Ideal para documentos, fotos, vídeos, PDFs e backups pessoais sincronizados de forma simples e direta.
+                </span>
+              </button>
+            </div>
+
+            <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 8, color: 'var(--text-muted)' }}>
+              MODO DE COMPARTILHAMENTO
+            </div>
+            <div className="choice-grid" style={{ marginBottom: 12 }}>
               <button
                 type="button"
                 className={`choice-card ${!joinByCode && kind === 'master' ? 'selected' : ''}`}
                 onClick={() => handleSelectKind('master')}
               >
-                <Crown size={20} color="var(--primary)" />
+                <Crown size={19} color="var(--primary)" />
                 <strong>Drive Master (Compartilhado)</strong>
                 <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                  Pessoas jogam arquivos no Drive Master e você escolhe de quem quer receber neste PC.
+                  Cada usuário tem sua branch/pasta pessoal, com filtro de remetentes e votação na main.
                 </span>
               </button>
 
@@ -246,10 +501,10 @@ export const ConnectFolderWizard: React.FC<Props> = ({
                 className={`choice-card ${!joinByCode && kind === 'personal' ? 'selected' : ''}`}
                 onClick={() => handleSelectKind('personal')}
               >
-                <Lock size={20} color="var(--primary)" />
-                <strong>Pasta Pessoal</strong>
+                <Lock size={19} color="var(--primary)" />
+                <strong>Somente Minha Conta</strong>
                 <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                  Espelha seus próprios arquivos entre vários PCs e celular na sua conta.
+                  Espelha entre seus próprios PCs e celular logados no seu e-mail.
                 </span>
               </button>
             </div>
@@ -257,63 +512,45 @@ export const ConnectFolderWizard: React.FC<Props> = ({
             <button
               type="button"
               className={`choice-card ${joinByCode ? 'selected' : ''}`}
-              style={{ width: '100%', marginBottom: 14 }}
+              style={{ width: '100%', marginBottom: 12 }}
               onClick={() => setJoinByCode(true)}
             >
               <div className="row-inline">
-                <KeyRound size={18} color="var(--primary)" />
-                <strong>Entrar usando Código ou Link de uma Pasta</strong>
+                <KeyRound size={17} color="var(--primary)" />
+                <strong>Entrar usando Código ou Link de uma Pasta Compartilhada</strong>
               </div>
               <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                Cole o código gerado pelo DriveSync em outro PC (ex.: DS1... ou DS-XXXX-XXXX) ou link do Drive e o app acha a pasta automático.
+                Cole um código (DS1... ou DS-XXXX-XXXX) ou link do Google Drive para conectar automaticamente.
               </span>
             </button>
 
             {joinByCode && (
               <div className="card" style={{ background: 'var(--surface-muted)', boxShadow: 'none' }}>
-                <div className="form-group" style={{ marginBottom: 8 }}>
-                  <label className="form-label" htmlFor="wizard-join-code">
-                    Código do app ou link do Google Drive
-                  </label>
-                  <div className="row-inline">
-                    <input
-                      id="wizard-join-code"
-                      className="input"
-                      placeholder="Ex.: DS1.1AbCd...DS-4829-KP7M ou DS-4829-KP7M ou https://drive.google.com/..."
-                      value={codeInput}
-                      onChange={(e) => setCodeInput(e.target.value)}
-                    />
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      disabled={resolvingCode || !codeInput.trim()}
-                      onClick={handleResolveCode}
-                    >
-                      <Search size={14} /> {resolvingCode ? 'Buscando...' : 'Buscar Pasta'}
-                    </button>
-                  </div>
+                <div className="row-inline">
+                  <input
+                    className="input"
+                    placeholder="Cole código DS1..., DS-XXXX-XXXX ou link do Drive"
+                    value={codeInput}
+                    onChange={(e) => setCodeInput(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={resolvingCode || !codeInput.trim()}
+                    onClick={() => void handleResolveCode()}
+                  >
+                    <Search size={14} /> {resolvingCode ? 'Buscando...' : 'Buscar'}
+                  </button>
                 </div>
                 {resolvedInfo && (
-                  <div style={{ fontSize: 12, color: 'var(--success)', fontWeight: 600 }}>
+                  <div style={{ fontSize: 12, color: 'var(--success)', fontWeight: 600, marginTop: 6 }}>
                     {resolvedInfo}
                   </div>
                 )}
               </div>
             )}
 
-            <div className="form-group">
-              <label className="form-label" htmlFor="wizard-folder-name">
-                Nome fácil para esta conexão
-              </label>
-              <input
-                id="wizard-folder-name"
-                className="input"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-              />
-            </div>
-
-            <div className="row-inline" style={{ justifyContent: 'flex-end', marginTop: 16 }}>
+            <div className="modal-actions">
               <button type="button" className="btn" onClick={onClose}>
                 Cancelar
               </button>
@@ -321,292 +558,594 @@ export const ConnectFolderWizard: React.FC<Props> = ({
                 type="button"
                 className="btn btn-primary"
                 disabled={joinByCode && !selectedDriveFolder}
-                onClick={() => setStep(2)}
+                onClick={() => {
+                  setError(null);
+                  setStep(2);
+                }}
               >
-                Continuar
+                Próximo: Escolher Serviços <ChevronRight size={15} />
               </button>
             </div>
           </div>
         )}
 
+        {/* PASSO 2: Selecionar Destinos (Somente Drive, Drive + GitHub, Somente GitHub) */}
         {step === 2 && (
           <div>
-            <div className="form-group">
-              <label className="form-label" htmlFor="wizard-local-path">
-                1. Pasta neste computador que vai sincronizar
-              </label>
-              <div className="row-inline">
-                <input
-                  id="wizard-local-path"
-                  className="input"
-                  placeholder="Ex.: /home/usuario/Master ou C:\Users\Usuario\Master"
-                  value={localPath}
-                  onChange={(e) => setLocalPath(e.target.value)}
-                />
-                <button type="button" className="btn" onClick={handleBrowseLocal}>
-                  <FolderOpen size={16} /> Escolher
-                </button>
-              </div>
+            <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 10, color: 'var(--text-muted)' }}>
+              ONDE VOCÊ QUER CONECTAR ESTA PASTA?
             </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12, marginBottom: 16 }}>
+              <button
+                type="button"
+                className={`choice-card ${syncTarget === 'drive' ? 'selected' : ''}`}
+                onClick={() => setSyncTarget('drive')}
+              >
+                <Cloud size={22} color="var(--primary)" />
+                <strong>Somente Google Drive</strong>
+                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                  Sincronização bidirecional PC ↔ Google Drive com limite de 4 GB e proteção contra exclusão.
+                </span>
+              </button>
 
-            <div className="form-group">
-              <label className="form-label">2. Pasta no Google Drive que receberá/enviará os arquivos</label>
-              {joinByCode && selectedDriveFolder ? (
-                <div className="card" style={{ background: 'var(--surface-muted)', boxShadow: 'none' }}>
-                  <div className="row-inline" style={{ justifyContent: 'space-between' }}>
-                    <span className="row-inline">
-                      <Folder size={17} color="var(--primary)" />
-                      <strong>{selectedDriveFolder.name}</strong>
-                    </span>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => {
-                        setJoinByCode(false);
-                        setSelectedDriveFolder(null);
-                      }}
-                    >
-                      Escolher outra pasta
-                    </button>
-                  </div>
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 6 }}>
-                    Localizada automaticamente pelo código/link informado.
-                  </div>
+              <button
+                type="button"
+                className={`choice-card ${syncTarget === 'drive_and_github' ? 'selected' : ''}`}
+                onClick={() => setSyncTarget('drive_and_github')}
+              >
+                <div className="row-inline">
+                  <Zap size={20} color="#8b5cf6" />
+                  <span className="badge badge-ok" style={{ fontSize: 10 }}>1 Clique</span>
                 </div>
-              ) : (
-                <>
-                  <div className="row-inline" style={{ marginBottom: 8 }}>
-                    <button
-                      type="button"
-                      className={`btn btn-sm ${driveTab === 'my_drive' ? 'btn-primary' : ''}`}
-                      onClick={() => {
-                        setDriveTab('my_drive');
-                        setDriveParentStack([{ id: 'root', name: 'Meu Drive' }]);
-                      }}
-                    >
-                      Meu Drive
-                    </button>
-                    <button
-                      type="button"
-                      className={`btn btn-sm ${driveTab === 'shared' ? 'btn-primary' : ''}`}
-                      onClick={() => setDriveTab('shared')}
-                    >
-                      Compartilhados comigo
-                    </button>
-                    {driveTab === 'my_drive' && driveParentStack.length > 1 && (
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        onClick={() => setDriveParentStack((s) => s.slice(0, -1))}
-                      >
-                        Voltar ({driveParentStack[driveParentStack.length - 2].name})
-                      </button>
-                    )}
-                  </div>
+                <strong>Drive + GitHub + Local</strong>
+                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                  Sincroniza arquivos no Drive e código/branches no GitHub com um único botão (e proteção .gitignore).
+                </span>
+              </button>
 
-                  <div className="drive-browser">
-                    {loadingDrive && (
-                      <div style={{ padding: 14, color: 'var(--text-muted)' }}>
-                        Carregando pastas do Google Drive...
-                      </div>
-                    )}
-                    {!loadingDrive && driveFolders.length === 0 && (
-                      <div style={{ padding: 14, color: 'var(--text-muted)' }}>
-                        Nenhuma subpasta encontrada aqui.
-                      </div>
-                    )}
-                    {!loadingDrive &&
-                      driveFolders.map((item) => {
-                        const isSelected = selectedDriveFolder?.id === item.id;
-                        return (
-                          <div
-                            key={item.id}
-                            className={`drive-row ${isSelected ? 'selected' : ''}`}
-                            onClick={() => setSelectedDriveFolder(item)}
-                            onDoubleClick={() => {
-                              setDriveTab('my_drive');
-                              setDriveParentStack((s) => [...s, { id: item.id, name: item.name }]);
-                            }}
-                          >
-                            <span className="row-inline">
-                              <Folder size={16} />
-                              <span>{item.name}</span>
-                            </span>
-                            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                              {item.ownerName || item.ownerEmail || (item.canWrite ? 'Leitura e escrita' : 'Somente leitura')}
-                            </span>
-                          </div>
-                        );
-                      })}
-                  </div>
-
-                  {selectedDriveFolder && (
-                    <div style={{ fontSize: 12, color: 'var(--success)', marginTop: 4 }}>
-                      Pasta selecionada: <strong>{selectedDriveFolder.name}</strong>
-                    </div>
-                  )}
-
-                  {driveTab === 'my_drive' && (
-                    <div className="row-inline" style={{ marginTop: 8 }}>
-                      <input
-                        className="input"
-                        placeholder="Ou criar nova pasta no Drive aqui..."
-                        value={newDriveFolderName}
-                        onChange={(e) => setNewDriveFolderName(e.target.value)}
-                      />
-                      <button type="button" className="btn btn-sm" onClick={handleCreateDriveFolder}>
-                        <FolderPlus size={15} /> Criar
-                      </button>
-                    </div>
-                  )}
-                </>
-              )}
+              <button
+                type="button"
+                className={`choice-card ${syncTarget === 'github' ? 'selected' : ''}`}
+                onClick={() => setSyncTarget('github')}
+              >
+                <GitBranch size={22} color="#10b981" />
+                <strong>Somente GitHub + Local</strong>
+                <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                  Usa apenas sua pasta local + repositório GitHub com o grafo visual de branches e commits.
+                </span>
+              </button>
             </div>
 
-            <div className="row-inline" style={{ justifyContent: 'space-between', marginTop: 16 }}>
+            <div className="modal-actions">
               <button type="button" className="btn" onClick={() => setStep(1)}>
                 Voltar
               </button>
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={!localPath.trim() || !selectedDriveFolder}
-                onClick={() => setStep(3)}
+                onClick={() => {
+                  setError(null);
+                  setStep(3);
+                }}
               >
-                Continuar
+                Próximo: Selecionar Pastas <ChevronRight size={15} />
               </button>
             </div>
           </div>
         )}
 
+        {/* PASSO 3: Layout Split-View Organizado (PC Local à esquerda + Drive / GitHub à direita) */}
         {step === 3 && (
           <div>
-            <div className="form-group">
-              <label className="form-label" htmlFor="wizard-direction">
-                Como este computador deve atuar?
-              </label>
-              <select
-                id="wizard-direction"
-                className="select"
-                value={direction}
-                onChange={(e) => setDirection(e.target.value as SyncDirection)}
-              >
-                <option value="bidirectional">Enviar e Receber (baixa do Drive e envia arquivos deste PC)</option>
-                <option value="receive_only">Somente Receber (apenas espelha para este PC, não envia nada)</option>
-              </select>
-            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.25fr', gap: 16, alignItems: 'start' }}>
+              {/* Coluna Esquerda: Pasta no PC */}
+              <div className="card" style={{ marginBottom: 0, background: 'var(--surface-muted)', boxShadow: 'none' }}>
+                <strong style={{ fontSize: 14, display: 'block', marginBottom: 10 }}>
+                  1. Pasta no Computador
+                </strong>
 
-            <div className="form-group">
-              <label className="form-label" htmlFor="wizard-remote-delete">
-                Se apagarem um arquivo no Drive depois que ele já baixou no PC:
-              </label>
-              <select
-                id="wizard-remote-delete"
-                className="select"
-                value={onRemoteDelete}
-                onChange={(e) => setOnRemoteDelete(e.target.value as RemoteDeletePolicy)}
-              >
-                <option value="keep_local">
-                  Não apagar do PC — manter a cópia já baixada (apaga somente no Drive)
-                </option>
-                <option value="mirror_trash">
-                  Apagar do PC também (mover para pasta de Quarentena local)
-                </option>
-              </select>
-            </div>
-
-            {direction === 'bidirectional' && (
-              <div className="form-group">
-                <label className="form-label" htmlFor="wizard-local-delete">
-                  Se você apagar um arquivo neste PC:
-                </label>
-                <select
-                  id="wizard-local-delete"
-                  className="select"
-                  value={onLocalDelete}
-                  onChange={(e) => setOnLocalDelete(e.target.value as LocalDeletePolicy)}
-                >
-                  <option value="ignore">Manter no Drive (não apagar para os outros)</option>
-                  <option value="trash_remote">Mover para lixeira do Drive também</option>
-                </select>
-              </div>
-            )}
-
-            {kind === 'master' && (
-              <div className="card" style={{ background: 'var(--surface-muted)', boxShadow: 'none' }}>
-                <div className="row-inline" style={{ marginBottom: 8 }}>
-                  <UserCheck size={16} color="var(--primary)" />
-                  <strong>Quem pode enviar arquivos para este PC?</strong>
+                <div className="form-group">
+                  <label className="form-label" htmlFor="wizard-name">
+                    Nome de exibição
+                  </label>
+                  <input
+                    id="wizard-name"
+                    className="input"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Ex.: Projeto App ou Documentos"
+                  />
                 </div>
 
                 <div className="form-group">
-                  <select
-                    className="select"
-                    value={senderMode}
-                    onChange={(e) => setSenderMode(e.target.value as SenderPolicyMode)}
-                  >
-                    <option value="blocklist">Receber de todos, exceto quem eu bloquear</option>
-                    <option value="allowlist">Receber somente das pessoas aprovadas</option>
-                    <option value="all">Receber de qualquer pessoa sem filtro</option>
-                  </select>
+                  <label className="form-label" htmlFor="wizard-local-path">
+                    Caminho da pasta local
+                  </label>
+                  <div className="row-inline">
+                    <input
+                      id="wizard-local-path"
+                      className="input"
+                      value={localPath}
+                      onChange={(e) => setLocalPath(e.target.value)}
+                      placeholder="/home/usuario/Projetos/..."
+                    />
+                    <button type="button" className="btn btn-sm" onClick={() => void handleBrowseLocal()}>
+                      <FolderOpen size={14} /> Escolher
+                    </button>
+                  </div>
                 </div>
 
-                {senderMode !== 'all' && (
-                  <>
-                    <div className="form-group">
-                      <label className="form-label">Pessoas permitidas (e-mails separados por vírgula)</label>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 8 }}>
+                  <strong>Resumo selecionado:</strong>
+                  <div style={{ marginTop: 4 }}>
+                    • Tipo: {usageMode === 'project' ? 'Projeto' : 'Arquivos Pessoais'} (
+                    {kind === 'master' ? 'Compartilhado' : 'Pessoal'})
+                  </div>
+                  <div>
+                    • Destino:{' '}
+                    {syncTarget === 'drive_and_github'
+                      ? 'Google Drive + GitHub + Local'
+                      : syncTarget === 'github'
+                        ? 'Somente GitHub + Local'
+                        : 'Somente Google Drive'}
+                  </div>
+                  {selectedDriveFolder && (
+                    <div style={{ color: 'var(--success)' }}>
+                      • Drive: {selectedDriveFolder.name}
+                    </div>
+                  )}
+                  {(selectedGHRepo || manualGHRepo.trim()) && (
+                    <div style={{ color: '#a78bfa' }}>
+                      • GitHub: {selectedGHRepo?.fullName || manualGHRepo.trim()} ({ghBranch})
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Coluna Direita: Seletor organizado de Google Drive e/ou GitHub */}
+              <div style={{ display: 'grid', gap: 12 }}>
+                {needsDrive && (
+                  <div className="card" style={{ marginBottom: 0 }}>
+                    <div className="row-inline" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
+                      <strong style={{ fontSize: 14 }}>
+                        <Cloud size={14} style={{ verticalAlign: 'middle', marginRight: 5 }} />
+                        Pasta no Google Drive
+                      </strong>
+                      <div className="row-inline" style={{ gap: 6 }}>
+                        <button
+                          type="button"
+                          className={`btn btn-sm ${driveTab === 'my_drive' ? 'btn-primary' : ''}`}
+                          onClick={() => {
+                            setDriveTab('my_drive');
+                            setDriveParentStack([{ id: 'root', name: 'Meu Drive' }]);
+                          }}
+                        >
+                          Meu Drive
+                        </button>
+                        <button
+                          type="button"
+                          className={`btn btn-sm ${driveTab === 'shared' ? 'btn-primary' : ''}`}
+                          onClick={() => setDriveTab('shared')}
+                        >
+                          Compartilhados
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Breadcrumbs + Busca */}
+                    {driveTab === 'my_drive' && (
+                      <div className="row-inline" style={{ gap: 4, fontSize: 11.5, marginBottom: 6, flexWrap: 'wrap' }}>
+                        {driveParentStack.map((item, i) => (
+                          <React.Fragment key={item.id}>
+                            {i > 0 && <span>/</span>}
+                            <button
+                              type="button"
+                              style={{
+                                border: 'none',
+                                background: 'transparent',
+                                color: 'var(--primary)',
+                                cursor: 'pointer',
+                                padding: 0,
+                                fontWeight: i === driveParentStack.length - 1 ? 700 : 500,
+                              }}
+                              onClick={() => setDriveParentStack(driveParentStack.slice(0, i + 1))}
+                            >
+                              {item.name}
+                            </button>
+                          </React.Fragment>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="row-inline" style={{ marginBottom: 8 }}>
+                      <Search size={14} color="var(--text-muted)" />
                       <input
                         className="input"
-                        placeholder="ex.: joao@gmail.com, maria@gmail.com"
-                        value={initialAllowedEmails}
-                        onChange={(e) => setInitialAllowedEmails(e.target.value)}
+                        placeholder="Filtrar pastas do Drive por nome..."
+                        value={driveSearch}
+                        onChange={(e) => setDriveSearch(e.target.value)}
                       />
                     </div>
-                    <div className="form-group">
-                      <label className="form-label">Pessoas bloqueadas (não receber arquivos delas)</label>
+
+                    <div
+                      style={{
+                        maxHeight: 165,
+                        overflowY: 'auto',
+                        border: '1px solid var(--border)',
+                        borderRadius: 8,
+                        padding: 4,
+                        marginBottom: 8,
+                      }}
+                    >
+                      {loadingDrive ? (
+                        <div style={{ padding: 10, fontSize: 12.5, color: 'var(--text-muted)' }}>
+                          Carregando pastas...
+                        </div>
+                      ) : filteredDriveFolders.length === 0 ? (
+                        <div style={{ padding: 10, fontSize: 12.5, color: 'var(--text-muted)' }}>
+                          Nenhuma pasta encontrada.
+                        </div>
+                      ) : (
+                        filteredDriveFolders.map((item) => {
+                          const isSel = selectedDriveFolder?.id === item.id;
+                          return (
+                            <div
+                              key={item.id}
+                              className="list-row"
+                              style={{
+                                padding: '6px 8px',
+                                borderRadius: 6,
+                                background: isSel ? 'var(--primary-soft)' : 'transparent',
+                                cursor: 'pointer',
+                              }}
+                              onClick={() => setSelectedDriveFolder(item)}
+                              onDoubleClick={() => {
+                                if (driveTab === 'my_drive') {
+                                  setDriveParentStack([...driveParentStack, { id: item.id, name: item.name }]);
+                                }
+                              }}
+                            >
+                              <div className="row-inline" style={{ gap: 6 }}>
+                                <Folder size={15} color="var(--primary)" />
+                                <span style={{ fontSize: 13, fontWeight: isSel ? 700 : 500 }}>
+                                  {item.name}
+                                </span>
+                              </div>
+                              <div className="row-inline" style={{ gap: 5 }}>
+                                {driveTab === 'my_drive' && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm"
+                                    style={{ padding: '2px 7px', fontSize: 11 }}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setDriveParentStack([...driveParentStack, { id: item.id, name: item.name }]);
+                                    }}
+                                  >
+                                    Abrir
+                                  </button>
+                                )}
+                                {isSel && <span className="badge badge-ok">Selecionada</span>}
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+
+                    {driveTab === 'my_drive' && (
+                      <div className="row-inline">
+                        <input
+                          className="input"
+                          placeholder="Criar nova pasta neste local do Drive..."
+                          value={newDriveFolderName}
+                          onChange={(e) => setNewDriveFolderName(e.target.value)}
+                        />
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={!newDriveFolderName.trim()}
+                          onClick={() => void handleCreateDriveFolder()}
+                        >
+                          <FolderPlus size={14} /> Criar
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {needsGitHub && (
+                  <div className="card" style={{ marginBottom: 0 }}>
+                    <div className="row-inline" style={{ justifyContent: 'space-between', marginBottom: 8 }}>
+                      <strong style={{ fontSize: 14 }}>
+                        <GitBranch size={14} style={{ verticalAlign: 'middle', marginRight: 5 }} />
+                        Repositório no GitHub
+                      </strong>
+                      <span className={`badge ${ghInfo.connected ? 'badge-ok' : 'badge-warning'}`}>
+                        {ghInfo.connected ? `@${ghInfo.login}` : 'Conectar GitHub'}
+                      </span>
+                    </div>
+
+                    {!ghInfo.connected ? (
+                      <div style={{ display: 'grid', gap: 8 }}>
+                        {ghInfo.hasGhCli && (
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            disabled={loadingGH}
+                            onClick={() => void handleQuickConnectGH(true)}
+                          >
+                            <Zap size={14} /> Conectar GitHub em 1 clique (`gh` CLI)
+                          </button>
+                        )}
+                        <div className="row-inline">
+                          <input
+                            className="input"
+                            type="password"
+                            placeholder="Ou cole seu GitHub Token (ghp_...)"
+                            value={ghTokenInput}
+                            onChange={(e) => setGhTokenInput(e.target.value)}
+                          />
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            disabled={loadingGH || !ghTokenInput.trim()}
+                            onClick={() => void handleQuickConnectGH(false)}
+                          >
+                            Conectar
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="row-inline" style={{ marginBottom: 6 }}>
+                          <Search size={14} color="var(--text-muted)" />
+                          <input
+                            className="input"
+                            placeholder="Buscar repositório ou digite usuario/repo abaixo..."
+                            value={ghSearch}
+                            onChange={(e) => setGhSearch(e.target.value)}
+                          />
+                        </div>
+
+                        <div
+                          style={{
+                            maxHeight: 130,
+                            overflowY: 'auto',
+                            border: '1px solid var(--border)',
+                            borderRadius: 8,
+                            padding: 4,
+                            marginBottom: 8,
+                          }}
+                        >
+                          {filteredGHRepos.length === 0 ? (
+                            <div style={{ padding: 8, fontSize: 12, color: 'var(--text-muted)' }}>
+                              Nenhum repositório listado.
+                            </div>
+                          ) : (
+                            filteredGHRepos.slice(0, 20).map((repo) => {
+                              const isSel = selectedGHRepo?.id === repo.id;
+                              return (
+                                <div
+                                  key={repo.id}
+                                  className="list-row"
+                                  style={{
+                                    padding: '5px 8px',
+                                    borderRadius: 6,
+                                    background: isSel ? 'var(--primary-soft)' : 'transparent',
+                                    cursor: 'pointer',
+                                  }}
+                                  onClick={() => {
+                                    setSelectedGHRepo(repo);
+                                    setManualGHRepo(repo.fullName);
+                                    setGhBranch(repo.defaultBranch || 'main');
+                                  }}
+                                >
+                                  <span style={{ fontSize: 12.5, fontWeight: isSel ? 700 : 500 }}>
+                                    {repo.fullName}
+                                  </span>
+                                  <span className="badge badge-muted">
+                                    {repo.private ? 'Privado' : 'Público'}
+                                  </span>
+                                </div>
+                              );
+                            })
+                          )}
+                        </div>
+
+                        <div className="row-inline" style={{ marginBottom: 8 }}>
+                          <input
+                            className="input"
+                            placeholder="Criar novo repo no GitHub (ex.: meu-projeto)"
+                            value={newGHRepoName}
+                            onChange={(e) => setNewGHRepoName(e.target.value)}
+                          />
+                          <label className="row-inline" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
+                            <input
+                              type="checkbox"
+                              checked={newGHPrivate}
+                              onChange={(e) => setNewGHPrivate(e.target.checked)}
+                            />
+                            Privado
+                          </label>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={loadingGH || !newGHRepoName.trim()}
+                            onClick={() => void handleQuickCreateGHRepo()}
+                          >
+                            <Plus size={13} /> Criar
+                          </button>
+                        </div>
+                      </>
+                    )}
+
+                    <div className="row-inline" style={{ marginTop: 6 }}>
                       <input
                         className="input"
-                        placeholder="ex.: luiz@gmail.com"
-                        value={initialBlockedEmails}
-                        onChange={(e) => setInitialBlockedEmails(e.target.value)}
+                        placeholder="usuario/repositorio ou https://github.com/usuario/repo"
+                        value={manualGHRepo}
+                        onChange={(e) => {
+                          setManualGHRepo(e.target.value);
+                          setSelectedGHRepo(null);
+                        }}
+                      />
+                      <input
+                        className="input"
+                        style={{ width: 120 }}
+                        placeholder="Branch"
+                        value={ghBranch}
+                        onChange={(e) => setGhBranch(e.target.value)}
                       />
                     </div>
-                    <div className="form-group" style={{ marginBottom: 0 }}>
-                      <label className="form-label">Se o Drive não identificar o remetente:</label>
-                      <select
-                        className="select"
-                        value={unknownSenderAction}
-                        onChange={(e) => setUnknownSenderAction(e.target.value as 'allow' | 'block')}
-                      >
-                        <option value="allow">Permitir download</option>
-                        <option value="block">Bloquear por segurança</option>
-                      </select>
-                    </div>
-                  </>
+                  </div>
                 )}
               </div>
-            )}
-
-            <div className="alert-banner" style={{ marginTop: 12 }}>
-              <span className="row-inline">
-                <ShieldAlert size={16} />
-                <span>
-                  Limite ativo: uploads individuais maiores que <strong>4 GB</strong> serão bloqueados automaticamente.
-                </span>
-              </span>
             </div>
 
-            <div className="row-inline" style={{ justifyContent: 'space-between', marginTop: 14 }}>
+            <div className="modal-actions">
               <button type="button" className="btn" onClick={() => setStep(2)}>
                 Voltar
               </button>
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={saving}
-                onClick={handleSubmit}
+                disabled={!canAdvanceStep3}
+                onClick={() => {
+                  setError(null);
+                  setStep(4);
+                }}
               >
-                {saving ? 'Conectando...' : 'Concluir e Sincronizar'}
+                Próximo: Revisar Regras <ChevronRight size={15} />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* PASSO 4: Regras de Segurança, Exclusão e Remetentes */}
+        {step === 4 && (
+          <div>
+            <div className="choice-grid" style={{ marginBottom: 12 }}>
+              <div className="form-group">
+                <label className="form-label">Direção de sincronização</label>
+                <select
+                  className="select"
+                  value={direction}
+                  onChange={(e) => setDirection(e.target.value as SyncDirection)}
+                >
+                  <option value="bidirectional">Enviar e receber (recomendado)</option>
+                  <option value="receive_only">Somente receber neste PC</option>
+                </select>
+              </div>
+
+              <div className="form-group">
+                <label className="form-label">Se alguém apagar no Drive</label>
+                <select
+                  className="select"
+                  value={onRemoteDelete}
+                  onChange={(e) => setOnRemoteDelete(e.target.value as RemoteDeletePolicy)}
+                >
+                  <option value="keep_local">Manter no meu PC (não apagar o que já baixei)</option>
+                  <option value="mirror_trash">Mover para Quarentena local</option>
+                </select>
+              </div>
+            </div>
+
+            {kind === 'master' && needsDrive && (
+              <div className="card" style={{ background: 'var(--surface-muted)', boxShadow: 'none' }}>
+                <div className="row-inline" style={{ marginBottom: 8 }}>
+                  <UserCheck size={16} color="var(--primary)" />
+                  <strong style={{ fontSize: 13.5 }}>Filtro de Remetentes (Drive Master)</strong>
+                </div>
+                <div className="form-group" style={{ marginBottom: 8 }}>
+                  <select
+                    className="select"
+                    value={senderMode}
+                    onChange={(e) => setSenderMode(e.target.value as SenderPolicyMode)}
+                  >
+                    <option value="blocklist">Receber de todos, exceto bloqueados</option>
+                    <option value="allowlist">Receber somente de pessoas aprovadas</option>
+                    <option value="all">Receber de todos sem filtro</option>
+                  </select>
+                </div>
+                {senderMode !== 'all' && (
+                  <div className="choice-grid">
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label">E-mails permitidos (opcional)</label>
+                      <input
+                        className="input"
+                        placeholder="joao@gmail.com, maria@gmail.com"
+                        value={initialAllowedEmails}
+                        onChange={(e) => setInitialAllowedEmails(e.target.value)}
+                      />
+                    </div>
+                    <div className="form-group" style={{ marginBottom: 0 }}>
+                      <label className="form-label">E-mails bloqueados (opcional)</label>
+                      <input
+                        className="input"
+                        placeholder="luiz@gmail.com"
+                        value={initialBlockedEmails}
+                        onChange={(e) => setInitialBlockedEmails(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                )}
+                {senderMode === 'allowlist' && (
+                  <div className="form-group" style={{ marginTop: 8, marginBottom: 0 }}>
+                    <label className="form-label">Se um novo remetente aparecer</label>
+                    <select
+                      className="select"
+                      value={unknownSenderAction}
+                      onChange={(e) => setUnknownSenderAction(e.target.value as 'allow' | 'block')}
+                    >
+                      <option value="block">Bloquear até eu aprovar</option>
+                      <option value="allow">Permitir automaticamente</option>
+                    </select>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="panel-inset" style={{ marginBottom: 12 }}>
+              <label className="checkbox-row" htmlFor="wizard-allow-large-files">
+                <input
+                  id="wizard-allow-large-files"
+                  type="checkbox"
+                  checked={allowLargeFiles}
+                  onChange={(e) => setAllowLargeFiles(e.target.checked)}
+                />
+                <span>
+                  <strong>
+                    Modo Biblioteca Grande (permitir arquivos de até 32 GB e imagens .iso/.chd/.7z)
+                  </strong>
+                  <span className="checkbox-hint tabular-nums">
+                    Desmarcado por padrão (trava segura de 4 GB). Ative apenas para bibliotecas de
+                    jogos, ISOs ou arquivos grandes de até 32 GB.
+                  </span>
+                </span>
+              </label>
+            </div>
+
+            <div className="alert-banner alert-warn" style={{ marginBottom: 12 }}>
+              <ShieldAlert size={16} style={{ flexShrink: 0 }} />
+              <span className="tabular-nums">
+                {needsGitHub
+                  ? `Proteção ativa: .env, chaves privadas e metadados internos são bloqueados automaticamente no .gitignore antes de subir para o GitHub, e arquivos acima de ${allowLargeFiles ? '32 GB' : '4 GB'} são bloqueados no Drive.`
+                  : `Trava de segurança ativa: arquivos acima de ${allowLargeFiles ? '32 GB' : '4 GB'} são bloqueados automaticamente para proteger sua cota e conexão.`}
+              </span>
+            </div>
+
+            <div className="modal-actions">
+              <button type="button" className="btn" onClick={() => setStep(3)}>
+                Voltar
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={saving}
+                onClick={() => void handleSubmit()}
+              >
+                {saving ? 'Conectando...' : 'Conectar e Sincronizar'}
               </button>
             </div>
           </div>

@@ -22,6 +22,28 @@ export const DevicesAndPeoplePage: React.FC<Props> = ({ client, snapshot, onRefr
   const selectedFolder: SyncFolderConfig | undefined =
     snapshot.folders.find((f) => f.id === selectedFolderId) ?? masterFolders[0] ?? snapshot.folders[0];
 
+  // Privacidade: exibe apenas dispositivos logados no MESMO e-mail da conta conectada (deduplicados por deviceId)
+  const myEmail = normalizeEmail(snapshot.account.email);
+  const myDevices = (() => {
+    const byId = new Map<string, { dev: (typeof snapshot.devices)[number]; folders: string[] }>();
+    for (const dev of snapshot.devices) {
+      const devEmail = normalizeEmail(dev.accountEmail);
+      const belongsToMe = myEmail
+        ? dev.isCurrentDevice || devEmail === myEmail
+        : Boolean(dev.isCurrentDevice);
+      if (!belongsToMe) continue;
+      const folderName =
+        snapshot.folders.find((f) => f.id === dev.folderId)?.name ?? dev.folderId;
+      const existing = byId.get(dev.deviceId);
+      if (!existing) {
+        byId.set(dev.deviceId, { dev, folders: folderName ? [folderName] : [] });
+      } else if (folderName && !existing.folders.includes(folderName)) {
+        existing.folders.push(folderName);
+      }
+    }
+    return Array.from(byId.values());
+  })();
+
   const sendersForFolder = snapshot.knownSenders.filter(
     (s) => !selectedFolder || s.folderId === selectedFolder.id,
   );
@@ -97,30 +119,31 @@ export const DevicesAndPeoplePage: React.FC<Props> = ({ client, snapshot, onRefr
     <div>
       <div className="page-header">
         <div>
-          <h1 className="page-title">Dispositivos & Pessoas</h1>
+          <h1 className="page-title">Meus Dispositivos & Pessoas</h1>
           <p className="page-subtitle">
-            Veja todos os PCs e celulares conectados e escolha de quem este computador recebe no Drive Master.
+            Veja apenas os PCs e celulares logados na sua conta e escolha de quem este computador recebe no Drive Master.
           </p>
         </div>
       </div>
 
       <div className="card">
         <div className="row-inline" style={{ justifyContent: 'space-between', marginBottom: 10 }}>
-          <strong style={{ fontSize: 15 }}>Dispositivos Conectados ({snapshot.devices.length})</strong>
+          <strong style={{ fontSize: 15 }}>Meus Dispositivos ({myDevices.length})</strong>
+          {myEmail && (
+            <span className="badge badge-muted">Somente conta: {myEmail}</span>
+          )}
         </div>
 
-        {snapshot.devices.length === 0 ? (
+        {myDevices.length === 0 ? (
           <p style={{ color: 'var(--text-muted)', margin: 0 }}>
-            Conecte uma pasta para registrar este computador e descobrir outros dispositivos conectados.
+            Conecte uma pasta para registrar este computador e descobrir outros dispositivos logados no seu e-mail.
           </p>
         ) : (
-          snapshot.devices.map((dev) => {
-            const folderName =
-              snapshot.folders.find((f) => f.id === dev.folderId)?.name ?? dev.folderId;
+          myDevices.map(({ dev, folders }) => {
             const isMobile = dev.platform === 'android' || dev.platform === 'ios';
 
             return (
-              <div key={`${dev.folderId}-${dev.deviceId}`} className="list-row">
+              <div key={dev.deviceId} className="list-row">
                 <div className="row-inline">
                   {isMobile ? <Smartphone size={18} /> : <Laptop size={18} />}
                   <div>
@@ -130,7 +153,7 @@ export const DevicesAndPeoplePage: React.FC<Props> = ({ client, snapshot, onRefr
                       <span className="badge badge-muted">{dev.platform}</span>
                     </div>
                     <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                      Pasta: {folderName} • Conta: {dev.accountEmail || '—'} • Modo:{' '}
+                      Pastas: {folders.join(', ') || '—'} • Conta: {dev.accountEmail || myEmail || '—'} • Modo:{' '}
                       {dev.syncMode === 'receive_only' ? 'Somente recebe' : 'Envia e recebe'}
                     </div>
                   </div>

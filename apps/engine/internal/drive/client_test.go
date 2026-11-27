@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/brendha/drivesync/engine/internal/config"
@@ -182,5 +183,141 @@ func TestFolderInviteAndJoinCodeDiscovery(t *testing.T) {
 	}
 	if len(discovered) == 0 || discovered[0].RemoteFolderID != "folder-123" {
 		t.Fatalf("esperava descobrir folder-123 pela propriedade ds_folder_kind, obtido %+v", discovered)
+	}
+}
+
+func TestGoogleDriveClientRetryAndListFoldersPagination(t *testing.T) {
+	attempts := 0
+	mux := http.NewServeMux()
+	mux.HandleFunc("/drive/v3/files", func(w http.ResponseWriter, r *http.Request) {
+		attempts++
+		if attempts == 1 {
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":"rate limit"}`))
+			return
+		}
+		if r.URL.Query().Get("pageToken") == "" {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"nextPageToken": "page-2",
+				"files": []map[string]any{
+					{"id": "dir-1", "name": "Pasta 1", "mimeType": folderMimeType},
+				},
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"files": []map[string]any{
+				{"id": "dir-2", "name": "Pasta 2", "mimeType": folderMimeType},
+			},
+		})
+	})
+
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	cli := NewGoogleDriveClientWithBase(srv.Client(), srv.URL+"/drive/v3", srv.URL+"/upload/drive/v3")
+	folders, err := cli.ListFolders(context.Background(), "root", false)
+	if err != nil {
+		t.Fatalf("ListFolders erro após retry/paginação: %v", err)
+	}
+	if attempts != 3 {
+		t.Fatalf("esperava 3 requisições (1x 429 + 2 páginas), obtido %d", attempts)
+	}
+	if len(folders) != 2 || folders[0].ID != "dir-1" || folders[1].ID != "dir-2" {
+		t.Fatalf("pastas paginadas inesperadas: %+v", folders)
+	}
+}
+
+func TestParallelListTreeDirCacheAndChangesDelta(t *testing.T) {
+	var listQueries atomic.Int64
+	changesCalls := 0
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/drive/v3/files/root-gamer", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id":           "root-gamer",
+			"name":         "Jogos",
+			"capabilities": map[string]bool{"canAddChildren": true, "canEdit": true},
+		})
+	})
+	mux.HandleFunc("/drive/v3/files", func(w http.ResponseWriter, r *http.Request) {
+		listQueries.Add(1)
+		q := r.URL.Query().Get("q")
+		switch {
+		case strings.Contains(q, "'root-gamer' in parents"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"files": []map[string]any{
+					{"id": "dir-saves", "name": "Saves", "mimeType": folderMimeType},
+					{"id": "dir-bib", "name": "Biblioteca", "mimeType": folderMimeType},
+				},
+			})
+		case strings.Contains(q, "'dir-saves' in parents"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"files": []map[string]any{
+					{"id": "f-save1", "name": "joao.sav", "mimeType": "application/octet-stream", "size": "512", "modifiedTime": "2026-11-27T10:00:00Z"},
+				},
+			})
+		case strings.Contains(q, "'dir-bib' in parents"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"files": []map[string]any{
+					{"id": "f-game1", "name": "supertuxkart.iso", "mimeType": "application/octet-stream", "size": "4096", "modifiedTime": "2026-11-27T10:00:00Z"},
+				},
+			})
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{"files": []map[string]any{}})
+		}
+	})
+	mux.HandleFunc("/drive/v3/changes/startPageToken", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"startPageToken": "tok-100"})
+	})
+	mux.HandleFunc("/drive/v3/changes", func(w http.ResponseWriter, r *http.Request) {
+		changesCalls++
+		if changesCalls == 1 {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"newStartPageToken": "tok-101",
+				"changes":           []map[string]any{},
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"newStartPageToken": "tok-102",
+			"changes":           []map[string]any{{"fileId": "f-save1"}},
+		})
+	})
+
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	cli := NewGoogleDriveClientWithBase(srv.Client(), srv.URL+"/drive/v3", srv.URL+"/upload/drive/v3")
+
+	// 1) ListTree paralelo deve coletar ambos os arquivos e popular o dirCache
+	entries, canWrite, err := cli.ListTree(context.Background(), "root-gamer")
+	if err != nil || !canWrite || len(entries) != 2 {
+		t.Fatalf("ListTree paralelo falhou: err=%v canWrite=%v entries=%+v", err, canWrite, entries)
+	}
+
+	// 2) EnsurePath para "Saves" deve acertar o dirCache sem nenhuma chamada HTTP extra!
+	beforeQueries := listQueries.Load()
+	gotID, err := cli.EnsurePath(context.Background(), "root-gamer", "Saves")
+	if err != nil || gotID != "dir-saves" {
+		t.Fatalf("EnsurePath cacheado falhou: id=%q err=%v", gotID, err)
+	}
+	if listQueries.Load() != beforeQueries {
+		t.Fatalf("esperava 0 chamadas HTTP extras com dirCache quente, houve %d", listQueries.Load()-beforeQueries)
+	}
+
+	// 3) Delta check via Changes API (sem mudanças -> false; com mudança -> true)
+	tok, err := cli.GetStartPageToken(context.Background())
+	if err != nil || tok != "tok-100" {
+		t.Fatalf("GetStartPageToken inesperado: tok=%q err=%v", tok, err)
+	}
+	changed, nextTok, err := cli.HasChanges(context.Background(), tok)
+	if err != nil || changed || nextTok != "tok-101" {
+		t.Fatalf("esperava changed=false next=tok-101, obtido changed=%v next=%q err=%v", changed, nextTok, err)
+	}
+	changed2, nextTok2, err := cli.HasChanges(context.Background(), nextTok)
+	if err != nil || !changed2 || nextTok2 != "tok-102" {
+		t.Fatalf("esperava changed=true next=tok-102, obtido changed=%v next=%q err=%v", changed2, nextTok2, err)
 	}
 }

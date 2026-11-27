@@ -1,38 +1,85 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
   Cloud,
   CloudDownload,
   FolderSync,
+  Gamepad2,
+  GitBranch,
+  Layers,
+  Radio,
+  Search,
   Settings,
   Users,
+  Wrench,
 } from 'lucide-react';
-import type { AppUpdateCheckResult, DaemonSnapshot, FolderRuntimeState } from '@drivesync/shared';
+import type {
+  AppUpdateCheckResult,
+  AppUpdatePlatform,
+  DaemonSnapshot,
+  FolderRuntimeState,
+} from '@drivesync/shared';
 import {
   APP_VERSION,
   GITHUB_RELEASES_LATEST_API,
   GITHUB_RELEASES_URL,
   formatBytes,
+  normalizeEmail,
   parseGitHubReleaseForPlatform,
 } from '@drivesync/shared';
 import { DaemonClient } from './api/daemonClient';
-import { ConnectFolderWizard } from './components/ConnectFolderWizard';
-import { ConnectGoogleModal } from './components/ConnectGoogleModal';
-import { ActivityPage } from './pages/ActivityPage';
-import { DevicesAndPeoplePage } from './pages/DevicesAndPeoplePage';
+import type { AppNavTab } from './components/CommandPalette';
 import { FoldersPage } from './pages/FoldersPage';
-import { SettingsPage } from './pages/SettingsPage';
 
-type Tab = 'folders' | 'devices' | 'activity' | 'settings';
+// Lazy loading das telas secundárias e modais pesados para reduzir RAM e acelerar abertura
+const ConnectFolderWizard = lazy(() =>
+  import('./components/ConnectFolderWizard').then((m) => ({ default: m.ConnectFolderWizard })),
+);
+const ConnectGoogleModal = lazy(() =>
+  import('./components/ConnectGoogleModal').then((m) => ({ default: m.ConnectGoogleModal })),
+);
+const CommandPalette = lazy(() =>
+  import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette })),
+);
+const ActivityPage = lazy(() =>
+  import('./pages/ActivityPage').then((m) => ({ default: m.ActivityPage })),
+);
+const BranchGraphPage = lazy(() =>
+  import('./pages/BranchGraphPage').then((m) => ({ default: m.BranchGraphPage })),
+);
+const DevicesAndPeoplePage = lazy(() =>
+  import('./pages/DevicesAndPeoplePage').then((m) => ({ default: m.DevicesAndPeoplePage })),
+);
+const ServicesPage = lazy(() =>
+  import('./pages/ServicesPage').then((m) => ({ default: m.ServicesPage })),
+);
+const SettingsPage = lazy(() =>
+  import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })),
+);
+const StreamPage = lazy(() =>
+  import('./pages/StreamPage').then((m) => ({ default: m.StreamPage })),
+);
+const ToolsPage = lazy(() =>
+  import('./pages/ToolsPage').then((m) => ({ default: m.ToolsPage })),
+);
+
+function mapDesktopPlatform(raw: string | undefined): AppUpdatePlatform {
+  if (raw === 'win32') return 'windows';
+  if (raw === 'darwin') return 'macos';
+  return 'linux';
+}
 
 export const App: React.FC<{ overrideClient?: DaemonClient }> = ({ overrideClient }) => {
   const [client, setClient] = useState<DaemonClient | null>(overrideClient ?? null);
   const [snapshot, setSnapshot] = useState<DaemonSnapshot | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>('folders');
+  const [tab, setTab] = useState<AppNavTab>('folders');
+  const [graphFolderId, setGraphFolderId] = useState<string | undefined>(undefined);
   const [activityTab, setActivityTab] = useState<'activity' | 'blocked_4gb' | 'blocked_sender'>('activity');
   const [showWizard, setShowWizard] = useState(false);
   const [showConnectGoogle, setShowConnectGoogle] = useState(false);
+  const [showPalette, setShowPalette] = useState(false);
+  const [togglingGameMode, setTogglingGameMode] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [updateInfo, setUpdateInfo] = useState<AppUpdateCheckResult | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -56,8 +103,7 @@ export const App: React.FC<{ overrideClient?: DaemonClient }> = ({ overrideClien
           });
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const payload = await res.json();
-          const platform =
-            window.driveSyncDesktop?.getPlatformInfo().platform === 'win32' ? 'windows' : 'linux';
+          const platform = mapDesktopPlatform(window.driveSyncDesktop?.getPlatformInfo().platform);
           info = parseGitHubReleaseForPlatform(payload, APP_VERSION, platform);
         }
         setUpdateInfo(info);
@@ -71,7 +117,9 @@ export const App: React.FC<{ overrideClient?: DaemonClient }> = ({ overrideClien
       } catch (err) {
         if (manual) {
           setUpdateMessage(
-            err instanceof Error ? `Erro ao verificar atualizações: ${err.message}` : 'Erro ao verificar atualizações.',
+            err instanceof Error
+              ? `Erro ao verificar atualizações: ${err.message}`
+              : 'Erro ao verificar atualizações.',
           );
         }
       } finally {
@@ -106,6 +154,18 @@ export const App: React.FC<{ overrideClient?: DaemonClient }> = ({ overrideClien
       setUpdateInfo(info);
     });
   }, [checkUpdates]);
+
+  // Atalho global Ctrl+K / Cmd+K para abrir Paleta de Comandos
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setShowPalette((open) => !open);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   useEffect(() => {
     if (overrideClient) {
@@ -151,6 +211,14 @@ export const App: React.FC<{ overrideClient?: DaemonClient }> = ({ overrideClien
   useEffect(() => {
     if (!client) return;
     void refresh();
+    let dirtyTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleRefresh = () => {
+      if (dirtyTimer) return;
+      dirtyTimer = setTimeout(() => {
+        dirtyTimer = null;
+        void refresh();
+      }, 250);
+    };
     const unsub = client.connectWebSocket((ev) => {
       if (ev.type === 'folder_runtime' && ev.payload) {
         const rt = ev.payload as FolderRuntimeState;
@@ -178,16 +246,54 @@ export const App: React.FC<{ overrideClient?: DaemonClient }> = ({ overrideClien
         return;
       }
       if (ev.type === 'snapshot_dirty') {
-        void refresh();
+        scheduleRefresh();
       }
     });
-    return unsub;
+    return () => {
+      if (dirtyTimer) clearTimeout(dirtyTimer);
+      unsub();
+    };
   }, [client, refresh]);
+
+  const handleToggleGameMode = useCallback(async () => {
+    if (!client || !snapshot || typeof client.setGameMode !== 'function') return;
+    setTogglingGameMode(true);
+    try {
+      const updated = await client.setGameMode(!snapshot.settings.gameMode);
+      setSnapshot((prev) => (prev ? { ...prev, settings: updated } : prev));
+    } catch {
+      await refresh();
+    } finally {
+      setTogglingGameMode(false);
+    }
+  }, [client, snapshot, refresh]);
+
+  const handleSyncAll = useCallback(async () => {
+    if (!client || !snapshot) return;
+    for (const folder of snapshot.folders) {
+      if (!folder.paused) {
+        await client.syncNow(folder.id).catch(() => {});
+      }
+    }
+    await refresh();
+  }, [client, snapshot, refresh]);
 
   const blocked4gbCount = useMemo(
     () => snapshot?.blockedFiles.filter((b) => b.reason === 'exceeds_4gb').length ?? 0,
     [snapshot],
   );
+
+  const myDevicesCount = useMemo(() => {
+    if (!snapshot) return 0;
+    const myEmail = normalizeEmail(snapshot.account.email);
+    const seen = new Set<string>();
+    for (const d of snapshot.devices) {
+      const devEmail = normalizeEmail(d.accountEmail);
+      const isMine = myEmail ? d.isCurrentDevice || devEmail === myEmail : Boolean(d.isCurrentDevice);
+      if (isMine) seen.add(d.deviceId);
+    }
+    return seen.size;
+  }, [snapshot]);
 
   if (loadError && !snapshot) {
     return (
@@ -234,10 +340,42 @@ export const App: React.FC<{ overrideClient?: DaemonClient }> = ({ overrideClien
 
         <button
           type="button"
+          className={`nav-btn ${tab === 'graph' ? 'active' : ''}`}
+          onClick={() => setTab('graph')}
+        >
+          <GitBranch size={17} /> Grafo & Branches
+        </button>
+
+        <button
+          type="button"
+          className={`nav-btn ${tab === 'stream' ? 'active' : ''}`}
+          onClick={() => setTab('stream')}
+        >
+          <Radio size={17} /> Streaming & Jogos
+        </button>
+
+        <button
+          type="button"
+          className={`nav-btn ${tab === 'tools' ? 'active' : ''}`}
+          onClick={() => setTab('tools')}
+        >
+          <Wrench size={17} /> Ferramentas
+        </button>
+
+        <button
+          type="button"
+          className={`nav-btn ${tab === 'services' ? 'active' : ''}`}
+          onClick={() => setTab('services')}
+        >
+          <Layers size={17} /> Serviços
+        </button>
+
+        <button
+          type="button"
           className={`nav-btn ${tab === 'devices' ? 'active' : ''}`}
           onClick={() => setTab('devices')}
         >
-          <Users size={17} /> Dispositivos & Pessoas
+          <Users size={17} /> Meus Dispositivos
         </button>
 
         <button
@@ -264,9 +402,7 @@ export const App: React.FC<{ overrideClient?: DaemonClient }> = ({ overrideClien
           <div>
             <strong>Limite de upload:</strong> {formatBytes(snapshot.settings.maxUploadBytes)}
           </div>
-          <div style={{ marginTop: 4 }}>
-            Dispositivos ativos: {snapshot.devices.length}
-          </div>
+          <div style={{ marginTop: 4 }}>Meus dispositivos: {myDevicesCount}</div>
         </div>
       </aside>
 
@@ -276,23 +412,46 @@ export const App: React.FC<{ overrideClient?: DaemonClient }> = ({ overrideClien
             Dispositivo: <strong>{snapshot.settings.deviceName}</strong>
           </span>
 
-          <button
-            type="button"
-            className="account-pill"
-            onClick={() => setShowConnectGoogle(true)}
-            style={{ cursor: 'pointer' }}
-          >
-            <span className={`dot ${snapshot.account.connected ? 'ok' : 'warn'}`} />
-            <span>
-              {snapshot.account.connected
-                ? snapshot.account.email || 'Google Drive conectado'
-                : 'Conectar Google Drive'}
-            </span>
-          </button>
+          <div className="topbar-actions">
+            <button
+              type="button"
+              className="cmd-trigger"
+              aria-label="Abrir paleta de comandos"
+              onClick={() => setShowPalette(true)}
+            >
+              <Search size={14} />
+              <span>Comandos</span>
+              <span className="kbd">Ctrl+K</span>
+            </button>
+
+            <button
+              type="button"
+              className={`gamemode-pill ${snapshot.settings.gameMode ? 'active' : ''}`}
+              disabled={togglingGameMode}
+              onClick={() => void handleToggleGameMode()}
+              title="Pausa sincronizações em segundo plano enquanto você joga ou trabalha"
+            >
+              <Gamepad2 size={14} />
+              <span>{snapshot.settings.gameMode ? 'Modo Jogo ativo' : 'Modo Jogo'}</span>
+            </button>
+
+            <button
+              type="button"
+              className="account-pill"
+              onClick={() => setShowConnectGoogle(true)}
+            >
+              <span className={`dot ${snapshot.account.connected ? 'ok' : 'warn'}`} />
+              <span>
+                {snapshot.account.connected
+                  ? snapshot.account.email || 'Google Drive conectado'
+                  : 'Conectar Google Drive'}
+              </span>
+            </button>
+          </div>
         </header>
 
-        <main className="content">
-          {updateInfo?.hasUpdate && (
+        <main className={tab === 'graph' ? 'content-fullbleed' : 'content'}>
+          {updateInfo?.hasUpdate && tab !== 'graph' && (
             <div className="card" style={{ borderColor: 'var(--primary)', marginBottom: 16 }}>
               <div className="row-inline" style={{ justifyContent: 'space-between', gap: 12 }}>
                 <div>
@@ -327,56 +486,103 @@ export const App: React.FC<{ overrideClient?: DaemonClient }> = ({ overrideClien
                 setActivityTab('blocked_4gb');
                 setTab('activity');
               }}
+              onOpenGraph={(folderId) => {
+                setGraphFolderId(folderId);
+                setTab('graph');
+              }}
               onRefresh={refresh}
             />
           )}
 
-          {tab === 'devices' && (
-            <DevicesAndPeoplePage client={client} snapshot={snapshot} onRefresh={refresh} />
-          )}
+          <Suspense fallback={<div className="empty-state">Carregando...</div>}>
+            {tab === 'graph' && (
+              <BranchGraphPage
+                client={client}
+                snapshot={snapshot}
+                initialFolderId={graphFolderId}
+                onRefreshSnapshot={refresh}
+              />
+            )}
 
-          {tab === 'activity' && (
-            <ActivityPage key={activityTab} snapshot={snapshot} initialTab={activityTab} />
-          )}
+            {tab === 'stream' && (
+              <StreamPage client={client} snapshot={snapshot} onRefreshSnapshot={refresh} />
+            )}
 
-          {tab === 'settings' && (
-            <SettingsPage
-              client={client}
-              snapshot={snapshot}
-              updateInfo={updateInfo}
-              checkingUpdate={checkingUpdate}
-              installingUpdate={installingUpdate}
-              updateMessage={updateMessage}
-              onCheckUpdate={() => void checkUpdates(true)}
-              onInstallUpdate={() => void handleInstallUpdate()}
-              onOpenConnectGoogle={() => setShowConnectGoogle(true)}
-              onRefresh={refresh}
-            />
-          )}
+            {tab === 'tools' && (
+              <ToolsPage client={client} snapshot={snapshot} onRefreshSnapshot={refresh} />
+            )}
+
+            {tab === 'services' && (
+              <ServicesPage
+                client={client}
+                snapshot={snapshot}
+                onOpenConnectGoogle={() => setShowConnectGoogle(true)}
+                onOpenConnectFolder={() => setShowWizard(true)}
+                onRefresh={refresh}
+              />
+            )}
+
+            {tab === 'devices' && (
+              <DevicesAndPeoplePage client={client} snapshot={snapshot} onRefresh={refresh} />
+            )}
+
+            {tab === 'activity' && (
+              <ActivityPage key={activityTab} snapshot={snapshot} initialTab={activityTab} />
+            )}
+
+            {tab === 'settings' && (
+              <SettingsPage
+                client={client}
+                snapshot={snapshot}
+                updateInfo={updateInfo}
+                checkingUpdate={checkingUpdate}
+                installingUpdate={installingUpdate}
+                updateMessage={updateMessage}
+                onCheckUpdate={() => void checkUpdates(true)}
+                onInstallUpdate={() => void handleInstallUpdate()}
+                onOpenConnectGoogle={() => setShowConnectGoogle(true)}
+                onRefresh={refresh}
+              />
+            )}
+          </Suspense>
         </main>
       </div>
 
-      {showConnectGoogle && (
-        <ConnectGoogleModal
-          client={client}
-          account={snapshot.account}
-          externalError={authError}
-          onClose={() => {
-            setAuthError(null);
-            setShowConnectGoogle(false);
-          }}
-          onUpdated={refresh}
-        />
-      )}
+      <Suspense fallback={null}>
+        {showPalette && (
+          <CommandPalette
+            client={client}
+            snapshot={snapshot}
+            onNavigate={(nextTab) => setTab(nextTab)}
+            onSyncAll={handleSyncAll}
+            onToggleGameMode={handleToggleGameMode}
+            onClose={() => setShowPalette(false)}
+          />
+        )}
 
-      {showWizard && (
-        <ConnectFolderWizard
-          client={client}
-          defaultOnRemoteDelete={snapshot.settings.defaultOnRemoteDelete}
-          onClose={() => setShowWizard(false)}
-          onCreated={refresh}
-        />
-      )}
+        {showConnectGoogle && (
+          <ConnectGoogleModal
+            client={client}
+            account={snapshot.account}
+            externalError={authError}
+            onClose={() => {
+              setAuthError(null);
+              setShowConnectGoogle(false);
+            }}
+            onUpdated={refresh}
+          />
+        )}
+
+        {showWizard && (
+          <ConnectFolderWizard
+            client={client}
+            defaultOnRemoteDelete={snapshot.settings.defaultOnRemoteDelete}
+            githubAccount={snapshot.github}
+            onClose={() => setShowWizard(false)}
+            onCreated={refresh}
+          />
+        )}
+      </Suspense>
     </div>
   );
 };

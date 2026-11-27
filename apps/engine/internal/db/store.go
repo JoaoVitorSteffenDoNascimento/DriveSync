@@ -60,6 +60,9 @@ func Open(dbPath string) (*Store, error) {
 		"PRAGMA synchronous=NORMAL;",
 		"PRAGMA busy_timeout=5000;",
 		"PRAGMA foreign_keys=ON;",
+		"PRAGMA temp_store=MEMORY;",
+		"PRAGMA cache_size=-2000;",
+		"PRAGMA journal_size_limit=4194304;",
 	}
 	for _, p := range pragmas {
 		if _, err := conn.Exec(p); err != nil {
@@ -73,6 +76,13 @@ func Open(dbPath string) (*Store, error) {
 		return nil, fmt.Errorf("apply schema: %w", err)
 	}
 
+	// Migrações idempotentes para bancos existentes
+	_, _ = conn.Exec(`ALTER TABLE folder_branches ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'`)
+	_, _ = conn.Exec(`ALTER TABLE folder_commits ADD COLUMN meta_json TEXT NOT NULL DEFAULT '{}'`)
+
+	// Restringe permissões do banco local (contém tokens cifrados e metadados da conta)
+	_ = os.Chmod(dbPath, 0o600)
+
 	return &Store{sqlDB: conn}, nil
 }
 
@@ -80,7 +90,24 @@ func (s *Store) Close() error {
 	if s == nil || s.sqlDB == nil {
 		return nil
 	}
+	_, _ = s.sqlDB.Exec(`PRAGMA optimize;`)
+	_, _ = s.sqlDB.Exec(`PRAGMA wal_checkpoint(TRUNCATE);`)
 	return s.sqlDB.Close()
+}
+
+// Compact executa checkpoint WAL, VACUUM e PRAGMA optimize para reduzir o tamanho do SQLite.
+func (s *Store) Compact() error {
+	if s == nil || s.sqlDB == nil {
+		return errors.New("banco de dados não inicializado")
+	}
+	if _, err := s.sqlDB.Exec(`PRAGMA wal_checkpoint(TRUNCATE);`); err != nil {
+		return err
+	}
+	if _, err := s.sqlDB.Exec(`VACUUM;`); err != nil {
+		return err
+	}
+	_, err := s.sqlDB.Exec(`PRAGMA optimize;`)
+	return err
 }
 
 func nowISO() string {
@@ -137,8 +164,8 @@ func (s *Store) GetSettings() (config.AppSettings, error) {
 	if st.MaxUploadBytes <= 0 || st.MaxUploadBytes > config.MaxUploadBytes {
 		st.MaxUploadBytes = config.MaxUploadBytes
 	}
-	if st.PollIntervalSeconds < 10 {
-		st.PollIntervalSeconds = 45
+	if st.PollIntervalSeconds < 5 {
+		st.PollIntervalSeconds = 15
 	}
 	if st.DefaultOnRemoteDelete == "" {
 		st.DefaultOnRemoteDelete = config.RemoteDeleteKeepLocal
@@ -151,8 +178,8 @@ func (s *Store) SaveSettings(st config.AppSettings) error {
 	if st.MaxUploadBytes <= 0 || st.MaxUploadBytes > config.MaxUploadBytes {
 		st.MaxUploadBytes = config.MaxUploadBytes
 	}
-	if st.PollIntervalSeconds < 10 {
-		st.PollIntervalSeconds = 10
+	if st.PollIntervalSeconds < 5 {
+		st.PollIntervalSeconds = 5
 	}
 	raw, err := json.Marshal(st)
 	if err != nil {
@@ -463,8 +490,8 @@ func (s *Store) AddActivity(ev config.ActivityEvent) error {
 	if err != nil {
 		return err
 	}
-	// Mantém histórico recente enxuto (últimos 1000 registros)
-	_, _ = s.sqlDB.Exec(`DELETE FROM activity_log WHERE id NOT IN (SELECT id FROM activity_log ORDER BY id DESC LIMIT 1000)`)
+	// Mantém histórico recente enxuto (últimos 1000 registros) usando corte direto por id
+	_, _ = s.sqlDB.Exec(`DELETE FROM activity_log WHERE id <= (SELECT id FROM activity_log ORDER BY id DESC LIMIT 1 OFFSET 1000)`)
 	return nil
 }
 
@@ -530,4 +557,394 @@ func (s *Store) ListDevices() ([]config.DeviceRegistration, error) {
 func (s *Store) DeleteDevice(folderID, deviceID string) error {
 	_, err := s.sqlDB.Exec(`DELETE FROM devices WHERE folder_id = ? AND device_id = ?`, folderID, deviceID)
 	return err
+}
+
+type branchMeta struct {
+	Kind             config.BranchKind `json:"kind,omitempty"`
+	OwnerEmail       string            `json:"ownerEmail,omitempty"`
+	OwnerName        string            `json:"ownerName,omitempty"`
+	Members          []string          `json:"members,omitempty"`
+	MemberNames      []string          `json:"memberNames,omitempty"`
+	PersonalPath     string            `json:"personalPath,omitempty"`
+	SyncedWithMainAt string            `json:"syncedWithMainAt,omitempty"`
+	FileCount        int               `json:"fileCount,omitempty"`
+	Color            string            `json:"color,omitempty"`
+}
+
+type commitMeta struct {
+	IsProjectEdit bool   `json:"isProjectEdit,omitempty"`
+	ProjectTag    string `json:"projectTag,omitempty"`
+}
+
+func applyBranchMeta(b *config.FolderBranch, metaRaw string) {
+	if metaRaw != "" && metaRaw != "{}" {
+		var m branchMeta
+		if json.Unmarshal([]byte(metaRaw), &m) == nil {
+			b.Kind = m.Kind
+			b.OwnerEmail = m.OwnerEmail
+			b.OwnerName = m.OwnerName
+			b.Members = m.Members
+			b.MemberNames = m.MemberNames
+			b.PersonalPath = m.PersonalPath
+			b.SyncedWithMainAt = m.SyncedWithMainAt
+			b.FileCount = m.FileCount
+			b.Color = m.Color
+		}
+	}
+	if b.Kind == "" {
+		switch {
+		case b.Name == config.DefaultBranchName:
+			b.Kind = config.BranchKindMain
+		case b.IsConflict:
+			b.Kind = config.BranchKindConflict
+		default:
+			b.Kind = config.BranchKindFeature
+		}
+	}
+}
+
+func (s *Store) UpsertBranch(b config.FolderBranch) error {
+	now := nowISO()
+	if b.CreatedAt == "" {
+		b.CreatedAt = now
+	}
+	if b.UpdatedAt == "" {
+		b.UpdatedAt = now
+	}
+	if b.Kind == "" {
+		if b.Name == config.DefaultBranchName {
+			b.Kind = config.BranchKindMain
+		} else if b.IsConflict {
+			b.Kind = config.BranchKindConflict
+		} else {
+			b.Kind = config.BranchKindFeature
+		}
+	}
+	isConflict := 0
+	if b.IsConflict || b.Kind == config.BranchKindConflict {
+		isConflict = 1
+	}
+	metaRaw, err := json.Marshal(branchMeta{
+		Kind:             b.Kind,
+		OwnerEmail:       b.OwnerEmail,
+		OwnerName:        b.OwnerName,
+		Members:          b.Members,
+		MemberNames:      b.MemberNames,
+		PersonalPath:     b.PersonalPath,
+		SyncedWithMainAt: b.SyncedWithMainAt,
+		FileCount:        b.FileCount,
+		Color:            b.Color,
+	})
+	if err != nil {
+		return err
+	}
+	_, err = s.sqlDB.Exec(`
+		INSERT INTO folder_branches (folder_id, name, head_commit_id, base_branch, created_by, device_id, device_name, is_conflict, meta_json, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(folder_id, name) DO UPDATE SET
+			head_commit_id=CASE WHEN excluded.head_commit_id != '' THEN excluded.head_commit_id ELSE folder_branches.head_commit_id END,
+			base_branch=CASE WHEN excluded.base_branch != '' THEN excluded.base_branch ELSE folder_branches.base_branch END,
+			created_by=CASE WHEN excluded.created_by != '' THEN excluded.created_by ELSE folder_branches.created_by END,
+			device_id=CASE WHEN excluded.device_id != '' THEN excluded.device_id ELSE folder_branches.device_id END,
+			device_name=CASE WHEN excluded.device_name != '' THEN excluded.device_name ELSE folder_branches.device_name END,
+			is_conflict=excluded.is_conflict,
+			meta_json=excluded.meta_json,
+			updated_at=excluded.updated_at
+	`, b.FolderID, b.Name, b.HeadCommitID, b.BaseBranch, b.CreatedBy, b.DeviceID, b.DeviceName, isConflict, string(metaRaw), b.CreatedAt, b.UpdatedAt)
+	return err
+}
+
+func (s *Store) GetBranch(folderID, name string) (config.FolderBranch, bool, error) {
+	var b config.FolderBranch
+	var isConflict int
+	var metaRaw string
+	err := s.sqlDB.QueryRow(`
+		SELECT folder_id, name, head_commit_id, base_branch, created_by, device_id, device_name, is_conflict, meta_json, created_at, updated_at
+		FROM folder_branches WHERE folder_id = ? AND name = ?
+	`, folderID, name).Scan(&b.FolderID, &b.Name, &b.HeadCommitID, &b.BaseBranch, &b.CreatedBy, &b.DeviceID, &b.DeviceName, &isConflict, &metaRaw, &b.CreatedAt, &b.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return config.FolderBranch{}, false, nil
+	}
+	if err != nil {
+		return config.FolderBranch{}, false, err
+	}
+	b.IsConflict = isConflict != 0
+	applyBranchMeta(&b, metaRaw)
+	return b, true, nil
+}
+
+func (s *Store) ListBranches(folderID string) ([]config.FolderBranch, error) {
+	rows, err := s.sqlDB.Query(`
+		SELECT folder_id, name, head_commit_id, base_branch, created_by, device_id, device_name, is_conflict, meta_json, created_at, updated_at
+		FROM folder_branches WHERE folder_id = ?
+		ORDER BY CASE WHEN name = 'main' THEN 0 ELSE 1 END, updated_at DESC, name ASC
+	`, folderID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []config.FolderBranch
+	for rows.Next() {
+		var b config.FolderBranch
+		var isConflict int
+		var metaRaw string
+		if err := rows.Scan(&b.FolderID, &b.Name, &b.HeadCommitID, &b.BaseBranch, &b.CreatedBy, &b.DeviceID, &b.DeviceName, &isConflict, &metaRaw, &b.CreatedAt, &b.UpdatedAt); err != nil {
+			return nil, err
+		}
+		b.IsConflict = isConflict != 0
+		applyBranchMeta(&b, metaRaw)
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) DeleteBranch(folderID, name string) error {
+	_, err := s.sqlDB.Exec(`DELETE FROM folder_branches WHERE folder_id = ? AND name = ?`, folderID, name)
+	return err
+}
+
+func (s *Store) AddCommit(c config.FolderCommit) error {
+	if c.CreatedAt == "" {
+		c.CreatedAt = nowISO()
+	}
+	if c.Changes == nil {
+		c.Changes = []config.CommitFileChange{}
+	}
+	changesRaw, err := json.Marshal(c.Changes)
+	if err != nil {
+		return err
+	}
+	metaRaw, err := json.Marshal(commitMeta{
+		IsProjectEdit: c.IsProjectEdit,
+		ProjectTag:    c.ProjectTag,
+	})
+	if err != nil {
+		return err
+	}
+	_, err = s.sqlDB.Exec(`
+		INSERT INTO folder_commits (id, folder_id, branch, parent_id, message, author_email, author_name, device_id, device_name, changes_json, meta_json, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO NOTHING
+	`, c.ID, c.FolderID, c.Branch, c.ParentID, c.Message, c.AuthorEmail, c.AuthorName, c.DeviceID, c.DeviceName, string(changesRaw), string(metaRaw), c.CreatedAt)
+	return err
+}
+
+func (s *Store) GetCommit(commitID string) (config.FolderCommit, bool, error) {
+	var c config.FolderCommit
+	var changesRaw, metaRaw string
+	err := s.sqlDB.QueryRow(`
+		SELECT id, folder_id, branch, parent_id, message, author_email, author_name, device_id, device_name, changes_json, meta_json, created_at
+		FROM folder_commits WHERE id = ?
+	`, commitID).Scan(&c.ID, &c.FolderID, &c.Branch, &c.ParentID, &c.Message, &c.AuthorEmail, &c.AuthorName, &c.DeviceID, &c.DeviceName, &changesRaw, &metaRaw, &c.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return config.FolderCommit{}, false, nil
+	}
+	if err != nil {
+		return config.FolderCommit{}, false, err
+	}
+	_ = json.Unmarshal([]byte(changesRaw), &c.Changes)
+	if c.Changes == nil {
+		c.Changes = []config.CommitFileChange{}
+	}
+	var m commitMeta
+	if json.Unmarshal([]byte(metaRaw), &m) == nil {
+		c.IsProjectEdit = m.IsProjectEdit
+		c.ProjectTag = m.ProjectTag
+	}
+	return c, true, nil
+}
+
+func (s *Store) ListCommits(folderID, branch string, limit int) ([]config.FolderCommit, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	if branch != "" {
+		rows, err = s.sqlDB.Query(`
+			SELECT id, folder_id, branch, parent_id, message, author_email, author_name, device_id, device_name, changes_json, meta_json, created_at
+			FROM folder_commits WHERE folder_id = ? AND branch = ?
+			ORDER BY created_at DESC LIMIT ?
+		`, folderID, branch, limit)
+	} else {
+		rows, err = s.sqlDB.Query(`
+			SELECT id, folder_id, branch, parent_id, message, author_email, author_name, device_id, device_name, changes_json, meta_json, created_at
+			FROM folder_commits WHERE folder_id = ?
+			ORDER BY created_at DESC LIMIT ?
+		`, folderID, limit)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []config.FolderCommit
+	for rows.Next() {
+		var c config.FolderCommit
+		var changesRaw, metaRaw string
+		if err := rows.Scan(&c.ID, &c.FolderID, &c.Branch, &c.ParentID, &c.Message, &c.AuthorEmail, &c.AuthorName, &c.DeviceID, &c.DeviceName, &changesRaw, &metaRaw, &c.CreatedAt); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal([]byte(changesRaw), &c.Changes)
+		if c.Changes == nil {
+			c.Changes = []config.CommitFileChange{}
+		}
+		var m commitMeta
+		if json.Unmarshal([]byte(metaRaw), &m) == nil {
+			c.IsProjectEdit = m.IsProjectEdit
+			c.ProjectTag = m.ProjectTag
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) UpsertMergeRequest(mr config.MergeRequest) error {
+	now := nowISO()
+	if mr.CreatedAt == "" {
+		mr.CreatedAt = now
+	}
+	if mr.UpdatedAt == "" {
+		mr.UpdatedAt = now
+	}
+	if mr.Votes == nil {
+		mr.Votes = []config.MergeVote{}
+	}
+	if mr.ConflictFiles == nil {
+		mr.ConflictFiles = []string{}
+	}
+	raw, err := json.Marshal(mr)
+	if err != nil {
+		return err
+	}
+	_, err = s.sqlDB.Exec(`
+		INSERT INTO merge_requests (id, folder_id, payload_json, status, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET
+			payload_json=excluded.payload_json,
+			status=excluded.status,
+			updated_at=excluded.updated_at
+	`, mr.ID, mr.FolderID, string(raw), mr.Status, mr.CreatedAt, mr.UpdatedAt)
+	return err
+}
+
+func (s *Store) GetMergeRequest(mrID string) (config.MergeRequest, bool, error) {
+	var raw string
+	err := s.sqlDB.QueryRow(`SELECT payload_json FROM merge_requests WHERE id = ?`, mrID).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return config.MergeRequest{}, false, nil
+	}
+	if err != nil {
+		return config.MergeRequest{}, false, err
+	}
+	var mr config.MergeRequest
+	if err := json.Unmarshal([]byte(raw), &mr); err != nil {
+		return config.MergeRequest{}, false, err
+	}
+	votes, _ := s.ListMergeVotes(mr.ID)
+	hydrateMergeRequestVotes(&mr, votes)
+	return mr, true, nil
+}
+
+func (s *Store) ListMergeRequests(folderID string) ([]config.MergeRequest, error) {
+	rows, err := s.sqlDB.Query(`
+		SELECT payload_json FROM merge_requests WHERE folder_id = ?
+		ORDER BY updated_at DESC LIMIT 100
+	`, folderID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []config.MergeRequest
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		var mr config.MergeRequest
+		if json.Unmarshal([]byte(raw), &mr) != nil {
+			continue
+		}
+		votes, _ := s.ListMergeVotes(mr.ID)
+		hydrateMergeRequestVotes(&mr, votes)
+		out = append(out, mr)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) UpsertMergeVote(v config.MergeVote) error {
+	email := config.NormalizeEmail(v.VoterEmail)
+	if email == "" || v.MergeRequestID == "" {
+		return errors.New("voto inválido: e-mail ou proposta ausente")
+	}
+	v.VoterEmail = email
+	if v.VotedAt == "" {
+		v.VotedAt = nowISO()
+	}
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	_, err = s.sqlDB.Exec(`
+		INSERT INTO merge_votes (merge_request_id, voter_email, payload_json, voted_at)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT(merge_request_id, voter_email) DO UPDATE SET
+			payload_json=excluded.payload_json,
+			voted_at=excluded.voted_at
+	`, v.MergeRequestID, email, string(raw), v.VotedAt)
+	return err
+}
+
+func (s *Store) ListMergeVotes(mrID string) ([]config.MergeVote, error) {
+	rows, err := s.sqlDB.Query(`
+		SELECT payload_json FROM merge_votes WHERE merge_request_id = ?
+		ORDER BY voted_at ASC
+	`, mrID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []config.MergeVote
+	for rows.Next() {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		var v config.MergeVote
+		if json.Unmarshal([]byte(raw), &v) == nil && v.VoterEmail != "" {
+			out = append(out, v)
+		}
+	}
+	return out, rows.Err()
+}
+
+func hydrateMergeRequestVotes(mr *config.MergeRequest, votes []config.MergeVote) {
+	if votes == nil {
+		votes = []config.MergeVote{}
+	}
+	mr.Votes = votes
+	approvals := 0
+	rejects := 0
+	seen := make(map[string]struct{}, len(votes))
+	for _, v := range votes {
+		norm := config.NormalizeEmail(v.VoterEmail)
+		if norm == "" {
+			continue
+		}
+		if _, dup := seen[norm]; dup {
+			continue
+		}
+		seen[norm] = struct{}{}
+		if v.Decision == "approve" {
+			approvals++
+		} else if v.Decision == "reject" {
+			rejects++
+		}
+	}
+	mr.ApprovalCount = approvals
+	mr.RejectCount = rejects
+	if mr.ConflictFiles == nil {
+		mr.ConflictFiles = []string{}
+	}
 }

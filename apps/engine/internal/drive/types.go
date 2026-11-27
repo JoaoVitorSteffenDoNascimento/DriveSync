@@ -9,12 +9,27 @@ import (
 )
 
 var (
-	ErrNotAuthenticated   = errors.New("conta Google Drive não conectada")
-	ErrExceedsMaxUpload   = errors.New("arquivo ultrapassa o limite máximo de 4 GB por upload")
-	ErrInsufficientAccess = errors.New("sem permissão de escrita nesta pasta do Drive")
-	ErrNotFound           = errors.New("pasta ou arquivo não encontrado no Google Drive (ou sem compartilhamento para esta conta)")
-	ErrOAuthClientMissing = errors.New("credenciais OAuth do Google não configuradas")
+	ErrNotAuthenticated    = errors.New("conta Google Drive não conectada")
+	ErrExceedsMaxUpload    = errors.New("arquivo ultrapassa o limite máximo de 4 GB por upload")
+	ErrInsufficientAccess  = errors.New("sem permissão de escrita nesta pasta do Drive")
+	ErrNotFound            = errors.New("pasta ou arquivo não encontrado no Google Drive (ou sem compartilhamento para esta conta)")
+	ErrOAuthClientMissing  = errors.New("credenciais OAuth do Google não configuradas")
+	ErrRemoteAlreadyExists = errors.New("arquivo já foi criado por outro usuário/dispositivo no Google Drive")
 )
+
+// ControlSubStore é implementado por clientes que suportam subpastas de controle
+// (como branches e commits em .drivesync/<subDir>/).
+type ControlSubStore interface {
+	WriteControlSubJSON(ctx context.Context, rootFolderID string, subDir string, fileName string, payload []byte) error
+	ListControlSubJSONs(ctx context.Context, rootFolderID string, subDir string) (map[string][]byte, error)
+}
+
+// ChangeTracker é implementado por clientes que suportam detecção leve de mudanças na nuvem
+// via Google Drive Changes API (evita ListTree completo quando nada mudou).
+type ChangeTracker interface {
+	GetStartPageToken(ctx context.Context) (string, error)
+	HasChanges(ctx context.Context, pageToken string) (changed bool, nextToken string, err error)
+}
 
 type RemoteEntry struct {
 	ID           string

@@ -190,7 +190,9 @@ message="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["message"]
 write_status_json "$NUVEM_STATUS_FILE" "$status" "$errors" "$rc" "$message" "$(build_extra_json)"
 log_msg "INFO" "Finalizado bisync: status=$status errors=$errors rc=$rc" >> "$NUVEM_LOG_FILE"
 
-if [[ "$status" == "aborted" ]]; then
+if [[ "$status" == "ok" ]]; then
+  clear_notification_cooldown
+elif [[ "$status" == "aborted" ]]; then
   send_notification "critical" "DriveSync: sincronização abortada" "$message"
 elif [[ "$status" == "error" ]]; then
   send_notification "critical" "DriveSync: erro na sincronização" "$message"

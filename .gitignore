@@ -13,7 +13,9 @@ dist/
 dist-electron/
 release/
 apps/engine/bin/
+apps/native-linux/bin/
 apps/desktop/resources/bin/
+.agents/
 apps/mobile/android/.gradle/
 apps/mobile/android/build/
 apps/mobile/android/app/build/

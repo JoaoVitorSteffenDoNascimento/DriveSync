@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -31,10 +32,12 @@ type Syncer struct {
 	drive    drive.API
 	presence *presence.Manager
 
-	mu           sync.Mutex
-	folderLocks  map[string]*sync.Mutex
-	runtimeState map[string]config.FolderRuntimeState
-	listeners    []EventListener
+	mu              sync.Mutex
+	folderLocks     map[string]*sync.Mutex
+	runtimeState    map[string]config.FolderRuntimeState
+	listeners       []EventListener
+	changePageToken string
+	lastVCSSync     map[string]time.Time
 }
 
 func New(store *db.Store, driveAPI drive.API, listener EventListener) *Syncer {
@@ -44,6 +47,7 @@ func New(store *db.Store, driveAPI drive.API, listener EventListener) *Syncer {
 		presence:     presence.NewManager(store, driveAPI),
 		folderLocks:  make(map[string]*sync.Mutex),
 		runtimeState: make(map[string]config.FolderRuntimeState),
+		lastVCSSync:  make(map[string]time.Time),
 	}
 	if listener != nil {
 		s.listeners = append(s.listeners, listener)
@@ -56,6 +60,8 @@ func (s *Syncer) SetDriveAPI(api drive.API) {
 	defer s.mu.Unlock()
 	s.drive = api
 	s.presence = presence.NewManager(s.store, api)
+	s.changePageToken = ""
+	s.lastVCSSync = make(map[string]time.Time)
 }
 
 func (s *Syncer) getDriveAPI() drive.API {
@@ -109,6 +115,10 @@ type localFile struct {
 }
 
 func scanLocalFolder(root string) (map[string]localFile, error) {
+	return scanLocalFolderFor(root, false)
+}
+
+func scanLocalFolderFor(root string, allowLargeMedia bool) (map[string]localFile, error) {
 	out := make(map[string]localFile)
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -122,7 +132,7 @@ func scanLocalFolder(root string) (map[string]localFile, error) {
 			return nil
 		}
 		slash := filepath.ToSlash(rel)
-		if config.ShouldIgnore(slash) {
+		if config.ShouldIgnoreForFolder(slash, allowLargeMedia) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -153,6 +163,13 @@ func scanLocalFolder(root string) (map[string]localFile, error) {
 	return out, err
 }
 
+var md5CopyBufPool = sync.Pool{
+	New: func() any {
+		b := make([]byte, 32*1024)
+		return &b
+	},
+}
+
 func fileMD5(absPath string) (string, error) {
 	fh, err := os.Open(absPath)
 	if err != nil {
@@ -160,7 +177,9 @@ func fileMD5(absPath string) (string, error) {
 	}
 	defer fh.Close()
 	h := md5.New()
-	if _, err := io.Copy(h, fh); err != nil {
+	bufPtr := md5CopyBufPool.Get().(*[]byte)
+	defer md5CopyBufPool.Put(bufPtr)
+	if _, err := io.CopyBuffer(h, fh, *bufPtr); err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
@@ -168,15 +187,152 @@ func fileMD5(absPath string) (string, error) {
 
 func (s *Syncer) SyncAll(ctx context.Context) {
 	folders, err := s.store.ListFolders()
-	if err != nil {
+	if err != nil || len(folders) == 0 {
 		return
 	}
+	// Atualiza changePageToken inicial para que ciclos subsequentes usem Delta Check leve
+	if ct, ok := s.getDriveAPI().(drive.ChangeTracker); ok {
+		s.mu.Lock()
+		hasTok := s.changePageToken != ""
+		s.mu.Unlock()
+		if !hasTok {
+			if tok, err := ct.GetStartPageToken(ctx); err == nil && tok != "" {
+				s.mu.Lock()
+				s.changePageToken = tok
+				s.mu.Unlock()
+			}
+		}
+	}
+
+	// Sincroniza até 2 pastas independentes em paralelo para reduzir latência multi-pasta
+	sem := make(chan struct{}, 2)
+	var wg sync.WaitGroup
 	for _, f := range folders {
 		if ctx.Err() != nil {
-			return
+			break
 		}
-		_ = s.SyncFolder(ctx, f.ID)
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(fid string) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			_ = s.SyncFolder(ctx, fid)
+		}(f.ID)
 	}
+	wg.Wait()
+	debug.FreeOSMemory()
+}
+
+// hasLocalChangesQuick verifica em disco (apenas stat/mtime/size, sem ler conteúdo nem MD5)
+// se uma pasta possui alteração local pendente desde o último estado salvo no SQLite.
+func (s *Syncer) hasLocalChangesQuick(folder config.SyncFolderConfig) bool {
+	if folder.Paused || folder.SyncTarget == config.SyncTargetGitHub {
+		return false
+	}
+	localMap, err := scanLocalFolderFor(folder.LocalPath, folder.AllowLargeFiles)
+	if err != nil {
+		return true
+	}
+	stateMap, err := s.store.GetSyncedFiles(folder.ID)
+	if err != nil {
+		return true
+	}
+	for rel, loc := range localMap {
+		st, ok := stateMap[rel]
+		if !ok {
+			if folder.Direction == config.DirectionBidirectional {
+				return true
+			}
+			continue
+		}
+		if st.DeletedOnRemote {
+			if loc.Size != st.LocalSize || loc.MtimeNs != st.KeptLocalMtimeNs {
+				if folder.Direction == config.DirectionBidirectional {
+					return true
+				}
+			}
+			continue
+		}
+		if loc.Size != st.LocalSize || loc.MtimeNs != st.LocalMtimeNs {
+			if folder.Direction == config.DirectionBidirectional {
+				return true
+			}
+		}
+	}
+	if folder.Direction == config.DirectionBidirectional && folder.OnLocalDelete == config.LocalDeleteTrashRemote {
+		for rel, st := range stateMap {
+			if !st.DeletedOnRemote && !st.IgnoredLocalDelete {
+				if _, exists := localMap[rel]; !exists {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// SyncAllSmart usa Google Drive Changes API (1 chamada leve ~80ms) para verificar se algo mudou na nuvem.
+// Se nada mudou na nuvem, sincroniza apenas pastas com alterações locais pendentes; se nada mudou em nenhum lado,
+// retorna false imediatamente sem executar ListTree completo — permitindo polling de 5-15s com latência mínima.
+func (s *Syncer) SyncAllSmart(ctx context.Context) bool {
+	folders, err := s.store.ListFolders()
+	if err != nil || len(folders) == 0 {
+		return false
+	}
+
+	driveAPI := s.getDriveAPI()
+	ct, supportsDelta := driveAPI.(drive.ChangeTracker)
+	if !supportsDelta {
+		s.SyncAll(ctx)
+		return true
+	}
+
+	s.mu.Lock()
+	tok := s.changePageToken
+	s.mu.Unlock()
+
+	if tok == "" {
+		if freshTok, tErr := ct.GetStartPageToken(ctx); tErr == nil && freshTok != "" {
+			s.mu.Lock()
+			s.changePageToken = freshTok
+			s.mu.Unlock()
+		}
+		s.SyncAll(ctx)
+		return true
+	}
+
+	remoteChanged, nextTok, err := ct.HasChanges(ctx, tok)
+	if err != nil {
+		// Fallback seguro em erro transitório de Changes API
+		s.SyncAll(ctx)
+		return true
+	}
+	if nextTok != "" {
+		s.mu.Lock()
+		s.changePageToken = nextTok
+		s.mu.Unlock()
+	}
+
+	if remoteChanged {
+		s.SyncAll(ctx)
+		return true
+	}
+
+	// Nuvem sem mudanças: checa apenas alterações locais pendentes em cada pasta
+	syncedAny := false
+	for _, f := range folders {
+		if ctx.Err() != nil {
+			break
+		}
+		if s.hasLocalChangesQuick(f) {
+			_ = s.SyncFolder(ctx, f.ID)
+			syncedAny = true
+		}
+	}
+	if syncedAny {
+		debug.FreeOSMemory()
+	}
+	return syncedAny
 }
 
 func (s *Syncer) SyncFolder(ctx context.Context, folderID string) error {
@@ -209,6 +365,29 @@ func (s *Syncer) SyncFolder(ctx context.Context, folderID string) error {
 		return nil
 	}
 
+	if folder.SyncTarget == config.SyncTargetGitHub {
+		if st, statErr := os.Stat(folder.LocalPath); statErr != nil || !st.IsDir() {
+			msg := fmt.Sprintf("Pasta local não encontrada: %s", folder.LocalPath)
+			s.setRuntime(config.FolderRuntimeState{
+				FolderID: folder.ID,
+				Status:   "error",
+				Message:  msg,
+			})
+			return errors.New(msg)
+		}
+		activeBranch := config.EffectiveBranch(folder.ActiveBranch)
+		s.ensureBranchExists(ctx, nil, folder, settings, account, activeBranch, "", false)
+		localMap, _ := scanLocalFolderFor(folder.LocalPath, folder.AllowLargeFiles)
+		s.setRuntime(config.FolderRuntimeState{
+			FolderID:         folder.ID,
+			Status:           "ok",
+			Message:          "Pronto para sincronização GitHub + Local",
+			LastSyncAt:       time.Now().Format(time.RFC3339),
+			SyncedFilesCount: len(localMap),
+		})
+		return nil
+	}
+
 	if !account.Connected || driveAPI == nil {
 		s.setRuntime(config.FolderRuntimeState{
 			FolderID: folder.ID,
@@ -236,19 +415,62 @@ func (s *Syncer) SyncFolder(ctx context.Context, folderID string) error {
 
 	_ = s.presence.SyncFolderDevices(ctx, folder, settings, account, "syncing")
 
-	remoteEntries, rootCanWrite, err := driveAPI.ListTree(ctx, folder.RemoteFolderID)
-	if err != nil {
-		msg := fmt.Sprintf("Erro ao listar pasta no Drive: %v", err)
-		if errors.Is(err, drive.ErrNotFound) {
+	// Throttle inteligente do SyncRemoteVCS (30s por pasta após a 1ª execução) para evitar 4+ RTTs
+	// desnecessários antes de cada sincronização rápida de saves.
+	s.mu.Lock()
+	lastVCS := s.lastVCSSync[folder.ID]
+	s.mu.Unlock()
+	if lastVCS.IsZero() || time.Since(lastVCS) >= 30*time.Second {
+		s.SyncRemoteVCS(ctx, driveAPI, folder)
+		s.mu.Lock()
+		s.lastVCSSync[folder.ID] = time.Now()
+		s.mu.Unlock()
+	}
+
+	activeBranch := config.EffectiveBranch(folder.ActiveBranch)
+	s.ensureBranchExists(ctx, driveAPI, folder, settings, account, activeBranch, "", false)
+	if folder.Kind == config.FolderKindMaster && account.Email != "" {
+		s.EnsureUserPersonalBranch(ctx, driveAPI, folder, settings, account)
+	}
+	deviceTag := sanitizeDeviceTag(settings)
+
+	// Executa ListTree na nuvem e scanLocalFolderFor no disco EM PARALELO para reduzir latência de cada ciclo
+	var (
+		remoteEntries []drive.RemoteEntry
+		rootCanWrite  bool
+		listErr       error
+		localMap      map[string]localFile
+		scanErr       error
+		ioWG          sync.WaitGroup
+	)
+	ioWG.Add(2)
+	go func() {
+		defer ioWG.Done()
+		remoteEntries, rootCanWrite, listErr = driveAPI.ListTree(ctx, folder.RemoteFolderID)
+	}()
+	go func() {
+		defer ioWG.Done()
+		localMap, scanErr = scanLocalFolderFor(folder.LocalPath, folder.AllowLargeFiles)
+	}()
+	ioWG.Wait()
+
+	if listErr != nil {
+		msg := fmt.Sprintf("Erro ao listar pasta no Drive: %v", listErr)
+		if errors.Is(listErr, drive.ErrNotFound) {
 			msg = fmt.Sprintf("Pasta '%s' não encontrada ou ainda não compartilhada com '%s'. Peça ao dono da pasta para compartilhar diretamente com este e-mail no Google Drive.", folder.RemoteFolderName, account.Email)
 		}
 		s.recordError(folder, msg, settings)
-		return err
+		return listErr
+	}
+	if scanErr != nil {
+		msg := fmt.Sprintf("Erro ao escanear pasta local: %v", scanErr)
+		s.recordError(folder, msg, settings)
+		return scanErr
 	}
 
 	remoteMap := make(map[string]drive.RemoteEntry, len(remoteEntries))
 	for _, re := range remoteEntries {
-		if config.ShouldIgnore(re.RelativePath) {
+		if !config.IsSafeRelativePath(re.RelativePath) || config.ShouldIgnoreForFolder(re.RelativePath, folder.AllowLargeFiles) {
 			continue
 		}
 		if re.AuthorEmail != "" {
@@ -257,13 +479,6 @@ func (s *Syncer) SyncFolder(ctx context.Context, folderID string) error {
 		if prev, exists := remoteMap[re.RelativePath]; !exists || re.ModTime.After(prev.ModTime) {
 			remoteMap[re.RelativePath] = re
 		}
-	}
-
-	localMap, err := scanLocalFolder(folder.LocalPath)
-	if err != nil {
-		msg := fmt.Sprintf("Erro ao escanear pasta local: %v", err)
-		s.recordError(folder, msg, settings)
-		return err
 	}
 
 	cleanSelfNestedDuplicates(folder, localMap, remoteMap)
@@ -278,10 +493,7 @@ func (s *Syncer) SyncFolder(ctx context.Context, folderID string) error {
 
 	_ = s.store.ClearBlockedFilesForFolder(folder.ID)
 
-	maxBytes := settings.MaxUploadBytes
-	if maxBytes <= 0 || maxBytes > config.MaxUploadBytes {
-		maxBytes = config.MaxUploadBytes
-	}
+	maxBytes := config.EffectiveFolderMaxBytes(folder, settings)
 
 	// Trava de segurança para exclusões em massa quando mirror_trash está ativo
 	if folder.OnRemoteDelete == config.RemoteDeleteMirrorTrash {
@@ -331,6 +543,23 @@ func (s *Syncer) SyncFolder(ctx context.Context, folderID string) error {
 	hadErrors := 0
 	reconciledCount := 0
 	var lastErr string
+	var cycleChanges []config.CommitFileChange
+	var conflictChanges []config.CommitFileChange
+
+	type downloadTask struct {
+		relPath string
+		rem     drive.RemoteEntry
+		action  string
+	}
+	type uploadTask struct {
+		relPath            string
+		loc                localFile
+		existingID         string
+		action             string
+		handleRemoteExists bool
+	}
+	var pendingDownloads []downloadTask
+	var pendingUploads []uploadTask
 
 	for relPath := range allPaths {
 		if ctx.Err() != nil {
@@ -347,12 +576,30 @@ func (s *Syncer) SyncFolder(ctx context.Context, folderID string) error {
 			if hasState && !st.DeletedOnRemote {
 				remoteChanged := (rem.MD5 != "" && rem.MD5 != st.RemoteMD5) || (rem.MD5 == "" && rem.ModTime.After(parseTime(st.RemoteModTime)))
 				if folder.Direction == config.DirectionBidirectional && folder.OnLocalDelete == config.LocalDeleteTrashRemote && !remoteChanged {
+					if !rem.CanTrash {
+						st.IgnoredLocalDelete = true
+						_ = s.store.UpsertSyncedFile(st)
+						_ = s.store.AddActivity(config.ActivityEvent{
+							FolderID:     folder.ID,
+							FolderName:   folder.Name,
+							Kind:         "system",
+							Level:        "info",
+							RelativePath: relPath,
+							Message:      fmt.Sprintf("'%s' pertence a outro usuário e não pôde ser movido para a lixeira do Drive; exclusão local mantida apenas neste PC.", relPath),
+						})
+						continue
+					}
 					if err := driveAPI.TrashFile(ctx, rem.ID); err != nil {
 						hadErrors++
 						lastErr = err.Error()
 						continue
 					}
 					_ = s.store.DeleteSyncedFile(folder.ID, relPath)
+					cycleChanges = append(cycleChanges, config.CommitFileChange{
+						RelativePath: relPath,
+						Action:       "delete",
+						RemoteFileID: rem.ID,
+					})
 					_ = s.store.AddActivity(config.ActivityEvent{
 						FolderID:     folder.ID,
 						FolderName:   folder.Name,
@@ -380,10 +627,11 @@ func (s *Syncer) SyncFolder(ctx context.Context, folderID string) error {
 				continue
 			}
 
-			if err := s.downloadEntry(ctx, driveAPI, folder, rem); err != nil {
-				hadErrors++
-				lastErr = err.Error()
-			}
+			pendingDownloads = append(pendingDownloads, downloadTask{
+				relPath: relPath,
+				rem:     rem,
+				action:  "add",
+			})
 
 		// 2) Somente no PC
 		case !hasRemote && hasLocal:
@@ -470,15 +718,13 @@ func (s *Syncer) SyncFolder(ctx context.Context, folderID string) error {
 				s.recordBlocked4GB(folder, loc)
 				continue
 			}
-			if err := s.uploadEntry(ctx, driveAPI, folder, settings, account, loc, "", maxBytes); err != nil {
-				if errors.Is(err, drive.ErrExceedsMaxUpload) {
-					blocked4gb++
-					s.recordBlocked4GB(folder, loc)
-				} else {
-					hadErrors++
-					lastErr = err.Error()
-				}
-			}
+			pendingUploads = append(pendingUploads, uploadTask{
+				relPath:            relPath,
+				loc:                loc,
+				existingID:         "",
+				action:             "add",
+				handleRemoteExists: true,
+			})
 
 		// 3) Em ambos os lados
 		case hasRemote && hasLocal:
@@ -513,7 +759,15 @@ func (s *Syncer) SyncFolder(ctx context.Context, folderID string) error {
 						s.recordBlockedSender(folder, relPath, rem)
 						continue
 					}
-					if conflictPath, cErr := preserveConflictCopy(loc.AbsPath); cErr == nil {
+					if conflictPath, cErr := preserveConflictCopy(loc.AbsPath, deviceTag); cErr == nil {
+						conflictRel, _ := filepath.Rel(folder.LocalPath, conflictPath)
+						conflictChanges = append(conflictChanges, config.CommitFileChange{
+							RelativePath: relPath,
+							Action:       "conflict",
+							MD5:          locHash,
+							SizeBytes:    loc.Size,
+							ConflictCopy: filepath.ToSlash(conflictRel),
+						})
 						_ = s.store.AddActivity(config.ActivityEvent{
 							FolderID:     folder.ID,
 							FolderName:   folder.Name,
@@ -534,12 +788,28 @@ func (s *Syncer) SyncFolder(ctx context.Context, folderID string) error {
 						continue
 					}
 					// Baixa versão antiga do remoto como conflito antes de subir local
-					if conflictPath, cErr := nextConflictPath(loc.AbsPath); cErr == nil {
+					if conflictPath, cErr := nextConflictPath(loc.AbsPath, deviceTag); cErr == nil {
 						_, _ = driveAPI.DownloadFile(ctx, rem.ID, conflictPath, rem.Size, nil)
+						conflictRel, _ := filepath.Rel(folder.LocalPath, conflictPath)
+						conflictChanges = append(conflictChanges, config.CommitFileChange{
+							RelativePath: relPath,
+							Action:       "conflict",
+							RemoteFileID: rem.ID,
+							MD5:          rem.MD5,
+							SizeBytes:    rem.Size,
+							ConflictCopy: filepath.ToSlash(conflictRel),
+						})
 					}
 					if err := s.uploadEntry(ctx, driveAPI, folder, settings, account, loc, rem.ID, maxBytes); err != nil {
 						hadErrors++
 						lastErr = err.Error()
+					} else {
+						cycleChanges = append(cycleChanges, config.CommitFileChange{
+							RelativePath: relPath,
+							Action:       "update",
+							RemoteFileID: rem.ID,
+							SizeBytes:    loc.Size,
+						})
 					}
 				}
 				continue
@@ -568,10 +838,11 @@ func (s *Syncer) SyncFolder(ctx context.Context, folderID string) error {
 					s.recordBlockedSender(folder, relPath, rem)
 					continue
 				}
-				if err := s.downloadEntry(ctx, driveAPI, folder, rem); err != nil {
-					hadErrors++
-					lastErr = err.Error()
-				}
+				pendingDownloads = append(pendingDownloads, downloadTask{
+					relPath: relPath,
+					rem:     rem,
+					action:  "update",
+				})
 
 			case !remoteChanged && localChanged:
 				if folder.Direction != config.DirectionBidirectional || !rootCanWrite {
@@ -582,15 +853,12 @@ func (s *Syncer) SyncFolder(ctx context.Context, folderID string) error {
 					s.recordBlocked4GB(folder, loc)
 					continue
 				}
-				if err := s.uploadEntry(ctx, driveAPI, folder, settings, account, loc, rem.ID, maxBytes); err != nil {
-					if errors.Is(err, drive.ErrExceedsMaxUpload) {
-						blocked4gb++
-						s.recordBlocked4GB(folder, loc)
-					} else {
-						hadErrors++
-						lastErr = err.Error()
-					}
-				}
+				pendingUploads = append(pendingUploads, uploadTask{
+					relPath:    relPath,
+					loc:        loc,
+					existingID: rem.ID,
+					action:     "update",
+				})
 
 			case remoteChanged && localChanged:
 				if folder.Direction == config.DirectionReceiveOnly || rem.ModTime.UnixNano() >= loc.MtimeNs {
@@ -599,7 +867,14 @@ func (s *Syncer) SyncFolder(ctx context.Context, folderID string) error {
 						s.recordBlockedSender(folder, relPath, rem)
 						continue
 					}
-					if conflictPath, cErr := preserveConflictCopy(loc.AbsPath); cErr == nil {
+					if conflictPath, cErr := preserveConflictCopy(loc.AbsPath, deviceTag); cErr == nil {
+						conflictRel, _ := filepath.Rel(folder.LocalPath, conflictPath)
+						conflictChanges = append(conflictChanges, config.CommitFileChange{
+							RelativePath: relPath,
+							Action:       "conflict",
+							SizeBytes:    loc.Size,
+							ConflictCopy: filepath.ToSlash(conflictRel),
+						})
 						_ = s.store.AddActivity(config.ActivityEvent{
 							FolderID:     folder.ID,
 							FolderName:   folder.Name,
@@ -619,12 +894,28 @@ func (s *Syncer) SyncFolder(ctx context.Context, folderID string) error {
 						s.recordBlocked4GB(folder, loc)
 						continue
 					}
-					if conflictPath, cErr := nextConflictPath(loc.AbsPath); cErr == nil {
+					if conflictPath, cErr := nextConflictPath(loc.AbsPath, deviceTag); cErr == nil {
 						_, _ = driveAPI.DownloadFile(ctx, rem.ID, conflictPath, rem.Size, nil)
+						conflictRel, _ := filepath.Rel(folder.LocalPath, conflictPath)
+						conflictChanges = append(conflictChanges, config.CommitFileChange{
+							RelativePath: relPath,
+							Action:       "conflict",
+							RemoteFileID: rem.ID,
+							MD5:          rem.MD5,
+							SizeBytes:    rem.Size,
+							ConflictCopy: filepath.ToSlash(conflictRel),
+						})
 					}
 					if err := s.uploadEntry(ctx, driveAPI, folder, settings, account, loc, rem.ID, maxBytes); err != nil {
 						hadErrors++
 						lastErr = err.Error()
+					} else {
+						cycleChanges = append(cycleChanges, config.CommitFileChange{
+							RelativePath: relPath,
+							Action:       "update",
+							RemoteFileID: rem.ID,
+							SizeBytes:    loc.Size,
+						})
 					}
 				}
 			}
@@ -633,6 +924,111 @@ func (s *Syncer) SyncFolder(ctx context.Context, folderID string) error {
 		case !hasRemote && !hasLocal && hasState:
 			_ = s.store.DeleteSyncedFile(folder.ID, relPath)
 		}
+	}
+
+	// Executa downloads e uploads independentes em paralelo (até 3 workers HTTP/2 concorrentes)
+	if len(pendingDownloads) > 0 || len(pendingUploads) > 0 {
+		var xferMu sync.Mutex
+		var xferWG sync.WaitGroup
+		xferSem := make(chan struct{}, 3)
+
+		for _, dt := range pendingDownloads {
+			if ctx.Err() != nil {
+				break
+			}
+			xferWG.Add(1)
+			xferSem <- struct{}{}
+			go func(task downloadTask) {
+				defer xferWG.Done()
+				defer func() { <-xferSem }()
+				if err := s.downloadEntry(ctx, driveAPI, folder, task.rem); err != nil {
+					xferMu.Lock()
+					hadErrors++
+					lastErr = err.Error()
+					xferMu.Unlock()
+					return
+				}
+				xferMu.Lock()
+				cycleChanges = append(cycleChanges, config.CommitFileChange{
+					RelativePath: task.relPath,
+					Action:       task.action,
+					RemoteFileID: task.rem.ID,
+					MD5:          task.rem.MD5,
+					SizeBytes:    task.rem.Size,
+				})
+				xferMu.Unlock()
+			}(dt)
+		}
+
+		for _, ut := range pendingUploads {
+			if ctx.Err() != nil {
+				break
+			}
+			xferWG.Add(1)
+			xferSem <- struct{}{}
+			go func(task uploadTask) {
+				defer xferWG.Done()
+				defer func() { <-xferSem }()
+				if err := s.uploadEntry(ctx, driveAPI, folder, settings, account, task.loc, task.existingID, maxBytes); err != nil {
+					if errors.Is(err, drive.ErrExceedsMaxUpload) {
+						s.recordBlocked4GB(folder, task.loc)
+						xferMu.Lock()
+						blocked4gb++
+						xferMu.Unlock()
+					} else if task.handleRemoteExists && errors.Is(err, drive.ErrRemoteAlreadyExists) {
+						if conflictPath, cErr := preserveConflictCopy(task.loc.AbsPath, deviceTag); cErr == nil {
+							conflictRel, _ := filepath.Rel(folder.LocalPath, conflictPath)
+							xferMu.Lock()
+							conflictChanges = append(conflictChanges, config.CommitFileChange{
+								RelativePath: task.relPath,
+								Action:       "conflict",
+								SizeBytes:    task.loc.Size,
+								ConflictCopy: filepath.ToSlash(conflictRel),
+							})
+							xferMu.Unlock()
+							_ = s.store.AddActivity(config.ActivityEvent{
+								FolderID:     folder.ID,
+								FolderName:   folder.Name,
+								Kind:         "conflict",
+								Level:        "warning",
+								RelativePath: task.relPath,
+								Message:      fmt.Sprintf("Outro usuário enviou '%s' ao mesmo tempo. Sua versão foi preservada como '%s' em uma branch de conflito.", task.relPath, filepath.Base(conflictPath)),
+							})
+						}
+					} else {
+						xferMu.Lock()
+						hadErrors++
+						lastErr = err.Error()
+						xferMu.Unlock()
+					}
+					return
+				}
+				xferMu.Lock()
+				cycleChanges = append(cycleChanges, config.CommitFileChange{
+					RelativePath: task.relPath,
+					Action:       task.action,
+					RemoteFileID: task.existingID,
+					SizeBytes:    task.loc.Size,
+				})
+				xferMu.Unlock()
+			}(ut)
+		}
+
+		xferWG.Wait()
+	}
+
+	// Registra commits automáticos (estilo Git/GitHub) na branch ativa e em branch de conflito se houve divergência
+	if len(conflictChanges) > 0 {
+		conflictBranch := fmt.Sprintf("conflict/%s-%s", deviceTag, time.Now().Format("20060102"))
+		cMsg := fmt.Sprintf("Conflito preservado (%d arquivo(s)) em %s", len(conflictChanges), deviceTag)
+		_, _ = s.recordCommit(ctx, driveAPI, folder, settings, account, conflictBranch, cMsg, conflictChanges, true)
+	}
+	if len(cycleChanges) > 0 {
+		msg := fmt.Sprintf("Sync automático (%d alteração(ões))", len(cycleChanges))
+		if len(cycleChanges) == 1 {
+			msg = fmt.Sprintf("Sync %s: %s", cycleChanges[0].Action, cycleChanges[0].RelativePath)
+		}
+		_, _ = s.recordCommit(ctx, driveAPI, folder, settings, account, activeBranch, msg, cycleChanges, false)
 	}
 
 	syncedCnt, keptCnt, _ := s.store.CountSyncedStats(folder.ID)
@@ -664,7 +1060,10 @@ func (s *Syncer) SyncFolder(ctx context.Context, folderID string) error {
 }
 
 func (s *Syncer) downloadEntry(ctx context.Context, driveAPI drive.API, folder config.SyncFolderConfig, rem drive.RemoteEntry) error {
-	dest := filepath.Join(folder.LocalPath, filepath.FromSlash(rem.RelativePath))
+	dest, err := safeLocalPath(folder.LocalPath, rem.RelativePath)
+	if err != nil {
+		return err
+	}
 	authorLabel := config.FirstNonEmpty(rem.AuthorName, rem.AuthorEmail, "Google Drive")
 	s.setRuntime(config.FolderRuntimeState{
 		FolderID:      folder.ID,
@@ -839,7 +1238,11 @@ func (s *Syncer) uploadEntry(
 }
 
 func (s *Syncer) recordBlocked4GB(folder config.SyncFolderConfig, loc localFile) {
-	detail := "Arquivo excede o limite de 4 GB por upload."
+	limitLabel := "4 GB"
+	if folder.AllowLargeFiles {
+		limitLabel = "32 GB"
+	}
+	detail := fmt.Sprintf("Arquivo excede o limite de %s por upload.", limitLabel)
 	_ = s.store.AddBlockedFile(config.BlockedFileEntry{
 		FolderID:      folder.ID,
 		FolderName:    folder.Name,
@@ -854,7 +1257,7 @@ func (s *Syncer) recordBlocked4GB(folder config.SyncFolderConfig, loc localFile)
 		FolderName:    folder.Name,
 		Kind:          "blocked_4gb",
 		Level:         "warning",
-		Message:       fmt.Sprintf("Upload bloqueado (> 4 GB): '%s'", loc.RelPath),
+		Message:       fmt.Sprintf("Upload bloqueado (> %s): '%s'", limitLabel, loc.RelPath),
 		RelativePath:  loc.RelPath,
 		FileSizeBytes: loc.Size,
 	})
@@ -915,7 +1318,29 @@ func (s *Syncer) ResendKeptFile(ctx context.Context, folderID, relPath string) e
 	return s.SyncFolder(ctx, folderID)
 }
 
+func safeLocalPath(rootLocal, relPath string) (string, error) {
+	if !config.IsSafeRelativePath(relPath) {
+		return "", fmt.Errorf("caminho remoto inseguro bloqueado: %q", relPath)
+	}
+	rootAbs, err := filepath.Abs(rootLocal)
+	if err != nil {
+		return "", err
+	}
+	destAbs, err := filepath.Abs(filepath.Join(rootAbs, filepath.FromSlash(relPath)))
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(rootAbs, destAbs)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("tentativa de gravação fora da pasta sincronizada bloqueada: %q", relPath)
+	}
+	return destAbs, nil
+}
+
 func moveToQuarantine(rootLocal, relPath, absPath string) error {
+	if !config.IsSafeRelativePath(relPath) {
+		return fmt.Errorf("caminho inseguro para quarentena: %q", relPath)
+	}
 	dateDir := time.Now().Format("2006-01-02")
 	qTarget := filepath.Join(rootLocal, config.QuarantineDirName, dateDir, filepath.FromSlash(relPath))
 	if err := os.MkdirAll(filepath.Dir(qTarget), 0o755); err != nil {
@@ -924,14 +1349,18 @@ func moveToQuarantine(rootLocal, relPath, absPath string) error {
 	return os.Rename(absPath, qTarget)
 }
 
-func nextConflictPath(absPath string) (string, error) {
+func nextConflictPath(absPath string, deviceTag string) (string, error) {
 	dir := filepath.Dir(absPath)
 	base := filepath.Base(absPath)
 	ext := filepath.Ext(base)
 	stem := strings.TrimSuffix(base, ext)
 	ts := time.Now().Format("20060102-150405")
+	tagPart := ""
+	if deviceTag != "" {
+		tagPart = deviceTag + "-"
+	}
 	for i := 1; i < 100; i++ {
-		candidate := filepath.Join(dir, fmt.Sprintf("%s.conflict-%s-%d%s", stem, ts, i, ext))
+		candidate := filepath.Join(dir, fmt.Sprintf("%s.conflict-%s%s-%d%s", stem, tagPart, ts, i, ext))
 		if _, err := os.Stat(candidate); errors.Is(err, os.ErrNotExist) {
 			return candidate, nil
 		}
@@ -939,8 +1368,8 @@ func nextConflictPath(absPath string) (string, error) {
 	return "", errors.New("não foi possível gerar nome de conflito")
 }
 
-func preserveConflictCopy(absPath string) (string, error) {
-	dst, err := nextConflictPath(absPath)
+func preserveConflictCopy(absPath string, deviceTag string) (string, error) {
+	dst, err := nextConflictPath(absPath, deviceTag)
 	if err != nil {
 		return "", err
 	}

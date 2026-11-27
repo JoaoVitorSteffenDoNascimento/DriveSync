@@ -3,12 +3,14 @@ package api
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -20,7 +22,12 @@ import (
 	"github.com/brendha/drivesync/engine/internal/config"
 	"github.com/brendha/drivesync/engine/internal/db"
 	"github.com/brendha/drivesync/engine/internal/drive"
+	"github.com/brendha/drivesync/engine/internal/gamer"
+	ghpkg "github.com/brendha/drivesync/engine/internal/github"
+	"github.com/brendha/drivesync/engine/internal/netstream"
+	"github.com/brendha/drivesync/engine/internal/services"
 	"github.com/brendha/drivesync/engine/internal/syncer"
+	"github.com/brendha/drivesync/engine/internal/tools"
 	"github.com/brendha/drivesync/engine/internal/watcher"
 	"github.com/gorilla/websocket"
 )
@@ -29,13 +36,47 @@ type Server struct {
 	token        string
 	store        *db.Store
 	auth         *drive.AuthManager
+	gh           *ghpkg.Manager
+	services     *services.Manager
+	stream       *netstream.Server
+	gamer        *gamer.Manager
 	syncer       *syncer.Syncer
 	watcher      *watcher.FolderWatcher
 	refresh      func()
+	driveMu      sync.RWMutex
 	driveFactory func(context.Context) (drive.API, error)
+	dbPath       string
+	startedAt    time.Time
 
 	wsMu    sync.Mutex
 	wsConns map[*websocket.Conn]struct{}
+}
+
+func (s *Server) SetDriveFactory(fn func(context.Context) (drive.API, error)) {
+	s.driveMu.Lock()
+	s.driveFactory = fn
+	s.driveMu.Unlock()
+}
+
+func (s *Server) SetGitHubManager(mgr *ghpkg.Manager) {
+	s.gh = mgr
+}
+
+func (s *Server) SetServicesManager(mgr *services.Manager) {
+	s.services = mgr
+}
+
+func (s *Server) SetStreamServer(srv *netstream.Server) {
+	s.stream = srv
+}
+
+func (s *Server) SetGamerManager(mgr *gamer.Manager) {
+	s.gamer = mgr
+}
+
+func (s *Server) SetDiagnosticsMeta(dbPath string, startedAt time.Time) {
+	s.dbPath = dbPath
+	s.startedAt = startedAt
 }
 
 func NewServer(
@@ -47,13 +88,14 @@ func NewServer(
 	onDriveReconnect func(),
 ) *Server {
 	return &Server{
-		token:   token,
-		store:   store,
-		auth:    auth,
-		syncer:  sy,
-		watcher: fw,
-		refresh: onDriveReconnect,
-		wsConns: make(map[*websocket.Conn]struct{}),
+		token:     token,
+		store:     store,
+		auth:      auth,
+		syncer:    sy,
+		watcher:   fw,
+		refresh:   onDriveReconnect,
+		startedAt: time.Now(),
+		wsConns:   make(map[*websocket.Conn]struct{}),
 	}
 }
 
@@ -67,7 +109,9 @@ func (s *Server) Broadcast(eventType string, payload any) {
 	}
 	s.wsMu.Lock()
 	defer s.wsMu.Unlock()
+	deadline := time.Now().Add(5 * time.Second)
 	for conn := range s.wsConns {
+		_ = conn.SetWriteDeadline(deadline)
 		if err := conn.WriteMessage(websocket.TextMessage, msg); err != nil {
 			_ = conn.Close()
 			delete(s.wsConns, conn)
@@ -92,35 +136,80 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/drive/resolve-code", s.withAuth(s.handleResolveCode))
 	mux.HandleFunc("/api/folders", s.withAuth(s.handleFolders))
 	mux.HandleFunc("/api/folders/", s.withAuth(s.handleFolderByID))
+	mux.HandleFunc("/api/sync-all", s.withAuth(s.handleSyncAll))
 	mux.HandleFunc("/api/settings", s.withAuth(s.handleSettings))
 	mux.HandleFunc("/api/devices/", s.withAuth(s.handleDevices))
+	mux.HandleFunc("/api/github/status", s.withAuth(s.handleGitHubStatus))
+	mux.HandleFunc("/api/github/connect", s.withAuth(s.handleGitHubConnect))
+	mux.HandleFunc("/api/github/disconnect", s.withAuth(s.handleGitHubDisconnect))
+	mux.HandleFunc("/api/github/repos", s.withAuth(s.handleGitHubRepos))
+	s.registerExtendedRoutes(mux)
 	return mux
 }
 
 func (s *Server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cache-Control", "no-store")
 		if s.token != "" {
 			got := r.Header.Get("X-DriveSync-Token")
 			if got == "" {
 				got = r.URL.Query().Get("token")
 			}
-			if got != s.token {
+			if subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) != 1 {
 				writeErr(w, http.StatusUnauthorized, "token inválido")
 				return
 			}
 		}
+		if r.Body != nil && (r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch) {
+			r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
+		}
 		next(w, r)
 	}
+}
+
+func isAllowedWSOrigin(origin string) bool {
+	trimmed := strings.TrimSpace(origin)
+	if trimmed == "" || trimmed == "null" {
+		return true
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	host := strings.ToLower(u.Hostname())
+	if scheme == "file" {
+		return true
+	}
+	if (scheme == "http" || scheme == "https" || scheme == "capacitor") && (host == "localhost" || host == "127.0.0.1") {
+		return true
+	}
+	return false
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "version": config.AppVersion})
 }
 
+func (s *Server) handleSyncAll(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "método não permitido")
+		return
+	}
+	go func() {
+		s.syncer.SyncAll(context.Background())
+		s.Broadcast("snapshot_dirty", map[string]bool{"dirty": true})
+	}()
+	writeJSON(w, http.StatusOK, map[string]bool{"started": true})
+}
+
 func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	upgrader := websocket.Upgrader{
-		CheckOrigin: func(r *http.Request) bool { return true },
+		CheckOrigin: func(r *http.Request) bool {
+			return isAllowedWSOrigin(r.Header.Get("Origin"))
+		},
 	}
 	conn, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {
@@ -173,13 +262,92 @@ func (s *Server) buildSnapshot() (config.DaemonSnapshot, error) {
 			}
 		}
 	}
-	devices, _ := s.store.ListDevices()
-	if devices == nil {
-		devices = []config.DeviceRegistration{}
+	allDevices, _ := s.store.ListDevices()
+	accountEmailNorm := config.NormalizeEmail(account.Email)
+	seenDeviceID := make(map[string]struct{}, len(allDevices))
+	devices := make([]config.DeviceRegistration, 0, len(allDevices))
+	for _, dev := range allDevices {
+		dev.IsCurrentDevice = dev.DeviceID == settings.DeviceID
+		devEmailNorm := config.NormalizeEmail(dev.AccountEmail)
+		// Privacidade: exibe apenas dispositivos logados no MESMO e-mail da conta atual (ou este dispositivo)
+		if accountEmailNorm != "" {
+			if !dev.IsCurrentDevice && devEmailNorm != accountEmailNorm {
+				continue
+			}
+		} else if !dev.IsCurrentDevice {
+			continue
+		}
+		if _, dup := seenDeviceID[dev.DeviceID]; dup {
+			continue
+		}
+		seenDeviceID[dev.DeviceID] = struct{}{}
+		devices = append(devices, dev)
 	}
-	for i := range devices {
-		devices[i].IsCurrentDevice = devices[i].DeviceID == settings.DeviceID
+
+	var ghInfo config.GitHubAccountInfo
+	if s.gh != nil {
+		ghInfo = s.gh.Status()
 	}
+
+	services := []config.ConnectedServiceStatus{
+		{
+			ID:        "google_drive",
+			Name:      "Google Drive",
+			Category:  "cloud",
+			Connected: account.Connected,
+			Available: true,
+			Detail:    config.FirstNonEmpty(account.Email, "Sincronização em nuvem e pastas compartilhadas"),
+		},
+		{
+			ID:        "github",
+			Name:      "GitHub",
+			Category:  "git",
+			Connected: ghInfo.Connected,
+			Available: true,
+			Detail: func() string {
+				if ghInfo.Connected {
+					return "@" + ghInfo.Login
+				}
+				if ghInfo.HasGHCLI {
+					return "GitHub CLI (gh) detectado — conecte em 1 clique"
+				}
+				return "Repositórios, branches, commits e push/pull em 1 clique"
+			}(),
+		},
+		{
+			ID:        "git_local",
+			Name:      "Git Local + Proteção .gitignore",
+			Category:  "git",
+			Connected: ghInfo.HasGitCLI,
+			Available: ghInfo.HasGitCLI,
+			Detail: func() string {
+				if ghInfo.HasGitCLI {
+					return "Git detectado • bloqueio automático de .env e chaves privadas"
+				}
+				return "Instale o 'git' para habilitar commits e push no GitHub"
+			}(),
+		},
+	}
+
+	if s.stream != nil {
+		st := s.stream.Status()
+		detail := "Servidor HTTP Byte-Range + WebDAV pronto para jogos/ISOs e mídia"
+		if st.Running {
+			detail = fmt.Sprintf("Ativo em %s • WebDAV: %s", st.BaseURL, st.WebDAVURL)
+		}
+		services = append(services, config.ConnectedServiceStatus{
+			ID:        "netstream",
+			Name:      "Streaming de Rede & WebDAV (Jogos/ISOs)",
+			Category:  "network",
+			Connected: st.Running,
+			Available: true,
+			Detail:    detail,
+		})
+	}
+	if s.services != nil {
+		services = append(services, s.services.ConnectedStatuses()...)
+	}
+
 	senders, _ := s.store.ListKnownSenders("")
 	if senders == nil {
 		senders = []config.KnownSender{}
@@ -194,6 +362,8 @@ func (s *Server) buildSnapshot() (config.DaemonSnapshot, error) {
 	}
 	return config.DaemonSnapshot{
 		Account:        account,
+		GitHub:         ghInfo,
+		Services:       services,
 		Settings:       settings,
 		Folders:        folders,
 		Runtime:        runtimeMap,
@@ -342,8 +512,11 @@ func (s *Server) handleDisconnect(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) currentDriveClient(ctx context.Context) (drive.API, error) {
-	if s.driveFactory != nil {
-		return s.driveFactory(ctx)
+	s.driveMu.RLock()
+	factory := s.driveFactory
+	s.driveMu.RUnlock()
+	if factory != nil {
+		return factory(ctx)
 	}
 	ts, _, err := s.auth.TokenSource(ctx)
 	if err != nil {
@@ -528,9 +701,31 @@ func (s *Server) handleFolders(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, "JSON inválido")
 			return
 		}
-		if strings.TrimSpace(in.Name) == "" || strings.TrimSpace(in.LocalPath) == "" || strings.TrimSpace(in.RemoteFolderID) == "" {
-			writeErr(w, http.StatusBadRequest, "preencha nome, pasta no PC e pasta no Drive")
+		if in.SyncTarget == "" {
+			in.SyncTarget = config.SyncTargetDrive
+		}
+		if in.UsageMode == "" {
+			in.UsageMode = config.UsageModePersonalFiles
+		}
+		needsDrive := in.SyncTarget == config.SyncTargetDrive || in.SyncTarget == config.SyncTargetDriveAndGitHub
+		needsGitHub := in.SyncTarget == config.SyncTargetGitHub || in.SyncTarget == config.SyncTargetDriveAndGitHub
+
+		if strings.TrimSpace(in.Name) == "" || strings.TrimSpace(in.LocalPath) == "" {
+			writeErr(w, http.StatusBadRequest, "preencha nome e pasta no PC")
 			return
+		}
+		if needsDrive && strings.TrimSpace(in.RemoteFolderID) == "" {
+			writeErr(w, http.StatusBadRequest, "selecione uma pasta no Google Drive")
+			return
+		}
+		var ghLink *config.GitHubRepoLink
+		if needsGitHub {
+			normGH, ghErr := ghpkg.NormalizeRepoLink(in.GitHub)
+			if ghErr != nil {
+				writeErr(w, http.StatusBadRequest, ghErr.Error())
+				return
+			}
+			ghLink = normGH
 		}
 		if err := os.MkdirAll(in.LocalPath, 0o755); err != nil {
 			writeErr(w, http.StatusBadRequest, "não foi possível acessar/criar a pasta local: "+err.Error())
@@ -540,11 +735,7 @@ func (s *Server) handleFolders(w http.ResponseWriter, r *http.Request) {
 			in.SenderPolicy.Mode = config.SenderModeAll
 		}
 		if in.SenderPolicy.UnknownSenderAction == "" {
-			if in.Kind == config.FolderKindMaster {
-				in.SenderPolicy.UnknownSenderAction = "allow"
-			} else {
-				in.SenderPolicy.UnknownSenderAction = "allow"
-			}
+			in.SenderPolicy.UnknownSenderAction = "allow"
 		}
 		if in.OnRemoteDelete == "" {
 			in.OnRemoteDelete = config.RemoteDeleteKeepLocal
@@ -557,11 +748,21 @@ func (s *Server) handleFolders(w http.ResponseWriter, r *http.Request) {
 		folderID := config.NewID()
 		if existing, listErr := s.store.ListFolders(); listErr == nil {
 			for _, ef := range existing {
-				if ef.RemoteFolderID == in.RemoteFolderID || filepath.Clean(ef.LocalPath) == cleanLocal {
+				sameRemote := in.RemoteFolderID != "" && ef.RemoteFolderID == in.RemoteFolderID
+				if sameRemote || filepath.Clean(ef.LocalPath) == cleanLocal {
 					folderID = ef.ID
 					break
 				}
 			}
+		}
+
+		maxFileBytes := in.MaxFileBytes
+		if in.AllowLargeFiles {
+			if maxFileBytes <= 0 || maxFileBytes > config.LargeLibraryMaxUploadBytes {
+				maxFileBytes = config.LargeLibraryMaxUploadBytes
+			}
+		} else {
+			maxFileBytes = 0
 		}
 
 		cfg := config.SyncFolderConfig{
@@ -571,10 +772,15 @@ func (s *Server) handleFolders(w http.ResponseWriter, r *http.Request) {
 			RemoteFolderID:   in.RemoteFolderID,
 			RemoteFolderName: in.RemoteFolderName,
 			Kind:             in.Kind,
+			UsageMode:        in.UsageMode,
+			SyncTarget:       in.SyncTarget,
+			GitHub:           ghLink,
 			Direction:        in.Direction,
 			OnRemoteDelete:   in.OnRemoteDelete,
 			OnLocalDelete:    in.OnLocalDelete,
 			SenderPolicy:     in.SenderPolicy,
+			AllowLargeFiles:  in.AllowLargeFiles,
+			MaxFileBytes:     maxFileBytes,
 			Paused:           false,
 		}
 		if err := s.store.UpsertFolder(cfg); err != nil {
@@ -583,8 +789,10 @@ func (s *Server) handleFolders(w http.ResponseWriter, r *http.Request) {
 		}
 		s.reloadWatcher()
 		go func(f config.SyncFolderConfig) {
-			if cli, cliErr := s.currentDriveClient(context.Background()); cliErr == nil {
-				_ = cli.EnsureFolderKindMetadata(context.Background(), f.RemoteFolderID, f.Kind, f.Name)
+			if f.RemoteFolderID != "" {
+				if cli, cliErr := s.currentDriveClient(context.Background()); cliErr == nil {
+					_ = cli.EnsureFolderKindMetadata(context.Background(), f.RemoteFolderID, f.Kind, f.Name)
+				}
 			}
 			_ = s.syncer.SyncFolder(context.Background(), f.ID)
 			s.Broadcast("snapshot_dirty", map[string]bool{"dirty": true})
@@ -604,6 +812,344 @@ func (s *Server) handleFolderByID(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	folderID := parts[0]
+
+	if len(parts) == 2 && parts[1] == "graph" && r.Method == http.MethodGet {
+		graph, err := s.syncer.GetFolderGraph(r.Context(), folderID)
+		if err != nil {
+			writeErr(w, http.StatusNotFound, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, graph)
+		return
+	}
+
+	if len(parts) == 3 && parts[1] == "branches" && parts[2] == "color" && r.Method == http.MethodPost {
+		var body struct {
+			Branch string `json:"branch"`
+			Color  string `json:"color"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			writeErr(w, http.StatusBadRequest, "JSON inválido")
+			return
+		}
+		updated, err := s.syncer.UpdateBranchColor(r.Context(), folderID, body.Branch, body.Color)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, updated)
+		return
+	}
+
+	if len(parts) == 2 && parts[1] == "merge-requests" {
+		if _, err := s.store.GetFolder(folderID); err != nil {
+			writeErr(w, http.StatusNotFound, "pasta não encontrada")
+			return
+		}
+		switch r.Method {
+		case http.MethodGet:
+			list, err := s.store.ListMergeRequests(folderID)
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			if list == nil {
+				list = []config.MergeRequest{}
+			}
+			writeJSON(w, http.StatusOK, list)
+			return
+
+		case http.MethodPost:
+			var body struct {
+				SourceBranch string `json:"sourceBranch"`
+				TargetBranch string `json:"targetBranch"`
+				Title        string `json:"title"`
+				Description  string `json:"description"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				writeErr(w, http.StatusBadRequest, "JSON inválido")
+				return
+			}
+			mr, err := s.syncer.CreateMergeRequest(r.Context(), folderID, body.SourceBranch, body.TargetBranch, body.Title, body.Description)
+			if err != nil {
+				writeErr(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			s.Broadcast("snapshot_dirty", map[string]bool{"dirty": true})
+			writeJSON(w, http.StatusCreated, mr)
+			return
+
+		default:
+			writeErr(w, http.StatusMethodNotAllowed, "método não permitido")
+			return
+		}
+	}
+
+	if len(parts) == 4 && parts[1] == "merge-requests" && parts[3] == "vote" && r.Method == http.MethodPost {
+		mrID := parts[2]
+		var body struct {
+			Decision    string `json:"decision"`
+			Comment     string `json:"comment"`
+			AutoExecute *bool  `json:"autoExecute"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			writeErr(w, http.StatusBadRequest, "JSON inválido")
+			return
+		}
+		autoExec := true
+		if body.AutoExecute != nil {
+			autoExec = *body.AutoExecute
+		}
+		mr, err := s.syncer.VoteMergeRequest(r.Context(), folderID, mrID, "", "", body.Decision, body.Comment, autoExec)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		s.Broadcast("snapshot_dirty", map[string]bool{"dirty": true})
+		writeJSON(w, http.StatusOK, mr)
+		return
+	}
+
+	if len(parts) == 4 && parts[1] == "merge-requests" && parts[3] == "execute" && r.Method == http.MethodPost {
+		mrID := parts[2]
+		var body struct {
+			Strategy string `json:"strategy"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		res, err := s.syncer.ExecuteMergeRequest(r.Context(), folderID, mrID, body.Strategy)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		s.Broadcast("snapshot_dirty", map[string]bool{"dirty": true})
+		writeJSON(w, http.StatusOK, res)
+		return
+	}
+
+	if len(parts) == 2 && parts[1] == "branches" {
+		if _, err := s.store.GetFolder(folderID); err != nil {
+			writeErr(w, http.StatusNotFound, "pasta não encontrada")
+			return
+		}
+		switch r.Method {
+		case http.MethodGet:
+			list, err := s.store.ListBranches(folderID)
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			if len(list) == 0 {
+				folder, _ := s.store.GetFolder(folderID)
+				list = []config.FolderBranch{{
+					FolderID: folderID,
+					Name:     config.EffectiveBranch(folder.ActiveBranch),
+				}}
+			}
+			writeJSON(w, http.StatusOK, list)
+			return
+
+		case http.MethodPost:
+			var body struct {
+				Name       string `json:"name"`
+				BaseBranch string `json:"baseBranch"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				writeErr(w, http.StatusBadRequest, "JSON inválido")
+				return
+			}
+			created, err := s.syncer.CreateBranch(r.Context(), folderID, body.Name, body.BaseBranch)
+			if err != nil {
+				writeErr(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			s.Broadcast("snapshot_dirty", map[string]bool{"dirty": true})
+			writeJSON(w, http.StatusCreated, created)
+			return
+
+		default:
+			writeErr(w, http.StatusMethodNotAllowed, "método não permitido")
+			return
+		}
+	}
+
+	if len(parts) == 2 && parts[1] == "checkout" && r.Method == http.MethodPost {
+		var body struct {
+			Branch string `json:"branch"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			writeErr(w, http.StatusBadRequest, "JSON inválido")
+			return
+		}
+		updated, err := s.syncer.CheckoutBranch(r.Context(), folderID, body.Branch)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		s.Broadcast("snapshot_dirty", map[string]bool{"dirty": true})
+		writeJSON(w, http.StatusOK, updated)
+		return
+	}
+
+	if len(parts) == 2 && parts[1] == "commits" {
+		if _, err := s.store.GetFolder(folderID); err != nil {
+			writeErr(w, http.StatusNotFound, "pasta não encontrada")
+			return
+		}
+		switch r.Method {
+		case http.MethodGet:
+			branch := strings.TrimSpace(r.URL.Query().Get("branch"))
+			list, err := s.store.ListCommits(folderID, branch, 80)
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			if list == nil {
+				list = []config.FolderCommit{}
+			}
+			writeJSON(w, http.StatusOK, list)
+			return
+
+		case http.MethodPost:
+			var body struct {
+				Message string `json:"message"`
+				Branch  string `json:"branch"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				writeErr(w, http.StatusBadRequest, "JSON inválido")
+				return
+			}
+			commit, err := s.syncer.CreateManualCommit(r.Context(), folderID, body.Message, body.Branch)
+			if err != nil {
+				writeErr(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			s.Broadcast("snapshot_dirty", map[string]bool{"dirty": true})
+			writeJSON(w, http.StatusCreated, commit)
+			return
+
+		default:
+			writeErr(w, http.StatusMethodNotAllowed, "método não permitido")
+			return
+		}
+	}
+
+	if len(parts) == 2 && parts[1] == "merge" && r.Method == http.MethodPost {
+		var body struct {
+			SourceBranch string `json:"sourceBranch"`
+			Strategy     string `json:"strategy"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			writeErr(w, http.StatusBadRequest, "JSON inválido")
+			return
+		}
+		res, err := s.syncer.MergeBranch(r.Context(), folderID, body.SourceBranch, body.Strategy)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		s.Broadcast("snapshot_dirty", map[string]bool{"dirty": true})
+		writeJSON(w, http.StatusOK, res)
+		return
+	}
+
+	if len(parts) == 2 && parts[1] == "sync-unified" && r.Method == http.MethodPost {
+		folder, err := s.store.GetFolder(folderID)
+		if err != nil {
+			writeErr(w, http.StatusNotFound, "pasta não encontrada")
+			return
+		}
+		var body struct {
+			CommitMessage string `json:"commitMessage"`
+			PushGitHub    *bool  `json:"pushGitHub"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		pushGH := true
+		if body.PushGitHub != nil {
+			pushGH = *body.PushGitHub
+		}
+
+		target := folder.SyncTarget
+		if target == "" {
+			target = config.SyncTargetDrive
+		}
+		res := config.UnifiedSyncResult{
+			FolderID:     folder.ID,
+			SyncTarget:   string(target),
+			Branch:       config.EffectiveBranch(folder.ActiveBranch),
+			LocalStatus:  "ok",
+			DriveStatus:  "skipped",
+			GitHubStatus: "skipped",
+			Steps:        []string{},
+		}
+
+		// 1) Sincroniza Google Drive (se habilitado)
+		if target == config.SyncTargetDrive || target == config.SyncTargetDriveAndGitHub {
+			if err := s.syncer.SyncFolder(r.Context(), folder.ID); err != nil {
+				res.DriveStatus = "error"
+				res.Error = "Google Drive: " + err.Error()
+				res.Steps = append(res.Steps, "Erro no Google Drive: "+err.Error())
+			} else {
+				res.DriveStatus = "ok"
+				res.Steps = append(res.Steps, "Google Drive sincronizado com sucesso")
+			}
+		}
+
+		// 2) Sincroniza GitHub + Local (se habilitado)
+		if target == config.SyncTargetGitHub || target == config.SyncTargetDriveAndGitHub {
+			if s.gh == nil {
+				res.GitHubStatus = "error"
+				res.Error = "conector GitHub não inicializado"
+			} else {
+				account, _ := s.store.GetAccount()
+				hash, pushed, conflict, ghSteps, ghErr := s.gh.SyncLocalWithGitHub(
+					r.Context(),
+					folder,
+					account,
+					body.CommitMessage,
+					pushGH,
+				)
+				res.Steps = append(res.Steps, ghSteps...)
+				res.CommitHash = hash
+				res.PushedToGitHub = pushed
+				res.ConflictCreated = conflict
+				if ghErr != nil {
+					res.GitHubStatus = "error"
+					if res.Error != "" {
+						res.Error += " | GitHub: " + ghErr.Error()
+					} else {
+						res.Error = ghErr.Error()
+					}
+				} else {
+					res.GitHubStatus = "ok"
+					if folder.GitHub != nil && pushed {
+						folder.GitHub.LastPushedAt = time.Now().Format(time.RFC3339)
+						_ = s.store.UpsertFolder(folder)
+					}
+					msg := strings.TrimSpace(body.CommitMessage)
+					if msg == "" {
+						msg = fmt.Sprintf("Sync 1-Clique (%s)", target)
+					}
+					_, _ = s.syncer.CreateManualCommit(r.Context(), folder.ID, msg, folder.ActiveBranch)
+				}
+			}
+		}
+
+		_ = s.store.AddActivity(config.ActivityEvent{
+			FolderID:   folder.ID,
+			FolderName: folder.Name,
+			Kind:       "system",
+			Level: func() string {
+				if res.Error != "" {
+					return "warning"
+				}
+				return "success"
+			}(),
+			Message: fmt.Sprintf("Sync 1-Clique (%s): Drive=%s, GitHub=%s", target, res.DriveStatus, res.GitHubStatus),
+		})
+		s.Broadcast("snapshot_dirty", map[string]bool{"dirty": true})
+		writeJSON(w, http.StatusOK, res)
+		return
+	}
 
 	if len(parts) == 2 && parts[1] == "sync" && r.Method == http.MethodPost {
 		go func() {
@@ -709,10 +1255,7 @@ func (s *Server) handleFolderByID(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		settings, _ := s.store.GetSettings()
-		maxBytes := settings.MaxUploadBytes
-		if maxBytes <= 0 || maxBytes > config.MaxUploadBytes {
-			maxBytes = config.MaxUploadBytes
-		}
+		maxBytes := config.EffectiveFolderMaxBytes(folder, settings)
 		stateMap, _ := s.store.GetSyncedFiles(folder.ID)
 		account, _ := s.store.GetAccount()
 		rt := s.syncer.GetAllRuntime()[folder.ID]
@@ -846,10 +1389,7 @@ func (s *Server) handleFolderByID(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		settings, _ := s.store.GetSettings()
-		maxBytes := settings.MaxUploadBytes
-		if maxBytes <= 0 || maxBytes > config.MaxUploadBytes {
-			maxBytes = config.MaxUploadBytes
-		}
+		maxBytes := config.EffectiveFolderMaxBytes(folder, settings)
 
 		res := config.ImportPathsResult{
 			SkippedOver4GB: []string{},
@@ -896,12 +1436,12 @@ func (s *Server) handleFolderByID(w http.ResponseWriter, r *http.Request) {
 				}
 				target := filepath.Join(absDstRoot, rel)
 				if d.IsDir() {
-					if rel != "." && config.ShouldIgnore(filepath.ToSlash(rel)) {
+					if rel != "." && config.ShouldIgnoreForFolder(filepath.ToSlash(rel), folder.AllowLargeFiles) {
 						return filepath.SkipDir
 					}
 					return os.MkdirAll(target, 0o755)
 				}
-				if d.Type()&os.ModeSymlink != 0 || config.ShouldIgnore(filepath.ToSlash(rel)) {
+				if d.Type()&os.ModeSymlink != 0 || config.ShouldIgnoreForFolder(filepath.ToSlash(rel), folder.AllowLargeFiles) {
 					return nil
 				}
 				fInfo, fErr := d.Info()
@@ -928,6 +1468,16 @@ func (s *Server) handleFolderByID(w http.ResponseWriter, r *http.Request) {
 			}()
 		}
 		writeJSON(w, http.StatusOK, res)
+		return
+	}
+
+	if len(parts) == 2 && parts[1] == "ignore" {
+		s.handleFolderIgnore(w, r, folderID)
+		return
+	}
+
+	if len(parts) == 2 && parts[1] == "verify" {
+		s.handleFolderVerify(w, r, folderID)
 		return
 	}
 
@@ -1005,6 +1555,9 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		saved, _ := s.store.GetSettings()
+		if saved.MemoryProfile != "" && saved.MemoryProfile != curr.MemoryProfile {
+			tools.ApplyMemoryProfile(saved.MemoryProfile)
+		}
 		s.Broadcast("snapshot_dirty", map[string]bool{"dirty": true})
 		writeJSON(w, http.StatusOK, saved)
 
@@ -1204,6 +1757,103 @@ func (s *Server) handleDevices(w http.ResponseWriter, r *http.Request) {
 	}
 	s.Broadcast("snapshot_dirty", map[string]bool{"dirty": true})
 	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+func (s *Server) handleGitHubStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeErr(w, http.StatusMethodNotAllowed, "método não permitido")
+		return
+	}
+	if s.gh == nil {
+		writeJSON(w, http.StatusOK, config.GitHubAccountInfo{Connected: false, AuthSource: "none"})
+		return
+	}
+	writeJSON(w, http.StatusOK, s.gh.Status())
+}
+
+func (s *Server) handleGitHubConnect(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "método não permitido")
+		return
+	}
+	if s.gh == nil {
+		writeErr(w, http.StatusServiceUnavailable, "conector GitHub indisponível")
+		return
+	}
+	var body struct {
+		Token    string `json:"token"`
+		UseGhCli bool   `json:"useGhCli"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeErr(w, http.StatusBadRequest, "JSON inválido")
+		return
+	}
+	var (
+		info config.GitHubAccountInfo
+		err  error
+	)
+	if body.UseGhCli {
+		info, err = s.gh.ConnectFromGHCLI(r.Context())
+	} else {
+		info, err = s.gh.ConnectWithToken(r.Context(), body.Token, "pat")
+	}
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.Broadcast("snapshot_dirty", map[string]bool{"dirty": true})
+	writeJSON(w, http.StatusOK, info)
+}
+
+func (s *Server) handleGitHubDisconnect(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "método não permitido")
+		return
+	}
+	if s.gh != nil {
+		_ = s.gh.Disconnect()
+	}
+	s.Broadcast("snapshot_dirty", map[string]bool{"dirty": true})
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleGitHubRepos(w http.ResponseWriter, r *http.Request) {
+	if s.gh == nil {
+		writeErr(w, http.StatusServiceUnavailable, "conector GitHub indisponível")
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		repos, err := s.gh.ListRepos(r.Context())
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if repos == nil {
+			repos = []config.GitHubRepoItem{}
+		}
+		writeJSON(w, http.StatusOK, repos)
+
+	case http.MethodPost:
+		var body struct {
+			Name        string `json:"name"`
+			Description string `json:"description"`
+			Private     bool   `json:"private"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			writeErr(w, http.StatusBadRequest, "JSON inválido")
+			return
+		}
+		created, err := s.gh.CreateRepo(r.Context(), body.Name, body.Description, body.Private)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusCreated, created)
+
+	default:
+		writeErr(w, http.StatusMethodNotAllowed, "método não permitido")
+	}
 }
 
 func (s *Server) reloadWatcher() {

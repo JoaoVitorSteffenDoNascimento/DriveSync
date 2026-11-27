@@ -2,9 +2,12 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
   CloudDownload,
+  Code2,
   Crown,
   FilePlus2,
   FolderOpen,
+  GitBranch,
+  HardDrive,
   Lock,
   Pause,
   Play,
@@ -12,6 +15,7 @@ import {
   RefreshCw,
   Settings2,
   Share2,
+  Zap,
 } from 'lucide-react';
 import type { DaemonSnapshot, DiscoveredRemoteFolder, SyncFolderConfig } from '@drivesync/shared';
 import { formatBytes, formatStoragePath } from '@drivesync/shared';
@@ -26,6 +30,7 @@ interface Props {
   onOpenWizard: () => void;
   onOpenConnectGoogle: () => void;
   onNavigateBlocked: () => void;
+  onOpenGraph?: (folderId: string) => void;
   onRefresh: () => Promise<void>;
 }
 
@@ -52,12 +57,14 @@ export const FoldersPage: React.FC<Props> = ({
   onOpenWizard,
   onOpenConnectGoogle,
   onNavigateBlocked,
+  onOpenGraph,
   onRefresh,
 }) => {
   const [editingFolder, setEditingFolder] = useState<SyncFolderConfig | null>(null);
   const [sharingFolder, setSharingFolder] = useState<SyncFolderConfig | null>(null);
   const [browsingFolder, setBrowsingFolder] = useState<SyncFolderConfig | null>(null);
   const [quickNotice, setQuickNotice] = useState<string | null>(null);
+  const [unifiedBusyId, setUnifiedBusyId] = useState<string | null>(null);
   const [discovered, setDiscovered] = useState<DiscoveredRemoteFolder[]>(
     snapshot.discoveredFolders ?? [],
   );
@@ -138,7 +145,7 @@ export const FoldersPage: React.FC<Props> = ({
     const res = await client.importLocalPaths(folder.id, '', paths);
     if (res.skippedOver4GB.length > 0) {
       setQuickNotice(
-        `Ignorado(s) por passarem de 4 GB: ${res.skippedOver4GB.join(', ')}`,
+        `Ignorado(s) por passarem de ${folder.allowLargeFiles ? '32 GB' : '4 GB'}: ${res.skippedOver4GB.join(', ')}`,
       );
     } else if (res.addedCount > 0) {
       setQuickNotice(
@@ -323,12 +330,38 @@ export const FoldersPage: React.FC<Props> = ({
                   <span className="badge badge-muted">
                     {folder.kind === 'master' ? 'Drive Master' : 'Pessoal'}
                   </span>
+                  {folder.usageMode === 'project' && (
+                    <span className="badge badge-syncing">
+                      <Code2 size={11} /> Projeto
+                    </span>
+                  )}
+                  {(folder.syncTarget === 'drive_and_github' || folder.syncTarget === 'github') && (
+                    <span className="badge badge-ok">
+                      <GitBranch size={11} />{' '}
+                      {folder.syncTarget === 'drive_and_github' ? 'Drive + GitHub' : 'GitHub + Local'}
+                    </span>
+                  )}
+                  {folder.allowLargeFiles && (
+                    <span className="badge badge-syncing tabular-nums">
+                      <HardDrive size={11} /> Até 32 GB
+                    </span>
+                  )}
                 </div>
 
                 <div className="folder-path-pill">
                   <span><strong>PC:</strong> {formatStoragePath(folder.localPath)}</span>
-                  <span style={{ color: 'var(--text-muted)' }}>↔</span>
-                  <span><strong>Drive:</strong> {folder.remoteFolderName}</span>
+                  {folder.remoteFolderName && (
+                    <>
+                      <span style={{ color: 'var(--text-muted)' }}>↔</span>
+                      <span><strong>Drive:</strong> {folder.remoteFolderName}</span>
+                    </>
+                  )}
+                  {folder.github?.fullName && (
+                    <>
+                      <span style={{ color: 'var(--text-muted)' }}>↔</span>
+                      <span><strong>GitHub:</strong> {folder.github.fullName}</span>
+                    </>
+                  )}
                 </div>
 
                 <div className="folder-summary-line">
@@ -413,6 +446,35 @@ export const FoldersPage: React.FC<Props> = ({
               >
                 <RefreshCw size={14} /> Sincronizar agora
               </button>
+              {(folder.syncTarget === 'drive_and_github' || folder.syncTarget === 'github') && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={folder.paused || unifiedBusyId === folder.id}
+                  onClick={async () => {
+                    setUnifiedBusyId(folder.id);
+                    setQuickNotice(null);
+                    try {
+                      const res = await client.syncUnified(folder.id, { pushGitHub: true });
+                      setQuickNotice(
+                        res.error
+                          ? `Sync 1-Clique concluído com avisos: ${res.error}`
+                          : `Sync 1-Clique concluído (${res.steps.join(' • ')})`,
+                      );
+                      await onRefresh();
+                    } catch (err) {
+                      setQuickNotice(
+                        `Falha no Sync 1-Clique: ${err instanceof Error ? err.message : String(err)}`,
+                      );
+                    } finally {
+                      setUnifiedBusyId(null);
+                    }
+                  }}
+                >
+                  <Zap size={14} />
+                  {unifiedBusyId === folder.id ? 'Sincronizando tudo...' : 'Sync Tudo (1 Clique)'}
+                </button>
+              )}
               <button
                 type="button"
                 className="btn btn-sm"
@@ -428,6 +490,15 @@ export const FoldersPage: React.FC<Props> = ({
               >
                 <Share2 size={14} /> Código / Convidar
               </button>
+              {onOpenGraph && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => onOpenGraph(folder.id)}
+                >
+                  <GitBranch size={14} /> Grafo / Branches
+                </button>
+              )}
               <button
                 type="button"
                 className="btn btn-sm"

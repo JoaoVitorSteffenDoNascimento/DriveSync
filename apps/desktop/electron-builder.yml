@@ -3,6 +3,8 @@ productName: DriveSync
 executableName: drivesync
 copyright: Copyright © 2026 DriveSync
 electronVersion: 36.9.5
+asar: true
+compression: maximum
 directories:
   output: release
   buildResources: build
@@ -10,6 +12,9 @@ files:
   - dist/**/*
   - dist-electron/**/*
   - package.json
+  - '!**/*.map'
+  - '!**/*.test.*'
+  - '!**/*.spec.*'
 win:
   icon: build/icon.png
   artifactName: DriveSync-Windows-x64.${ext}
@@ -25,6 +30,9 @@ win:
     - target: msi
       arch:
         - x64
+    - target: portable
+      arch:
+        - x64
 nsis:
   artifactName: DriveSync-Setup-Windows-x64.exe
   oneClick: false
@@ -34,6 +42,33 @@ nsis:
   createStartMenuShortcut: true
 msi:
   artifactName: DriveSync-Windows-x64.msi
+portable:
+  artifactName: DriveSync-Portable-Windows-x64.exe
+mac:
+  icon: build/icon.png
+  category: public.app-category.utilities
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  entitlements: ../../packaging/macos/entitlements.mac.plist
+  entitlementsInherit: ../../packaging/macos/entitlements.mac.plist
+  artifactName: DriveSync-macOS-${arch}.${ext}
+  extraResources:
+    - from: resources/bin/mac
+      to: bin
+      filter:
+        - '**/*'
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+    - target: zip
+      arch:
+        - arm64
+        - x64
+dmg:
+  title: DriveSync
+  artifactName: DriveSync-macOS-${arch}.dmg
 linux:
   icon: build/icon.png
   artifactName: DriveSync-Linux-x64.${ext}

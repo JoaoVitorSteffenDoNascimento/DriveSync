@@ -15,11 +15,12 @@ import (
 // FolderWatcher observa recursivamente todas as pastas locais configuradas e dispara
 // callback com trailing-edge debounce quando arquivos relevantes mudam.
 type FolderWatcher struct {
-	mu       sync.Mutex
-	fw       *fsnotify.Watcher
-	roots    map[string]string // folderID -> rootPath
-	debounce time.Duration
-	onChange func(folderID string)
+	mu         sync.Mutex
+	fw         *fsnotify.Watcher
+	roots      map[string]string // folderID -> rootPath
+	allowLarge map[string]bool   // folderID -> AllowLargeFiles
+	debounce   time.Duration
+	onChange   func(folderID string)
 }
 
 func New(debounce time.Duration, onChange func(folderID string)) (*FolderWatcher, error) {
@@ -31,10 +32,11 @@ func New(debounce time.Duration, onChange func(folderID string)) (*FolderWatcher
 		debounce = 4 * time.Second
 	}
 	return &FolderWatcher{
-		fw:       fw,
-		roots:    make(map[string]string),
-		debounce: debounce,
-		onChange: onChange,
+		fw:         fw,
+		roots:      make(map[string]string),
+		allowLarge: make(map[string]bool),
+		debounce:   debounce,
+		onChange:   onChange,
 	}, nil
 }
 
@@ -53,6 +55,7 @@ func (w *FolderWatcher) SetFolders(folders []config.SyncFolderConfig) error {
 		_ = w.fw.Remove(p)
 	}
 	w.roots = make(map[string]string)
+	w.allowLarge = make(map[string]bool)
 
 	for _, f := range folders {
 		if f.Paused || f.Direction == config.DirectionReceiveOnly {
@@ -64,18 +67,19 @@ func (w *FolderWatcher) SetFolders(folders []config.SyncFolderConfig) error {
 		}
 		cleanRoot := filepath.Clean(f.LocalPath)
 		w.roots[f.ID] = cleanRoot
-		_ = w.addTree(cleanRoot, cleanRoot)
+		w.allowLarge[f.ID] = f.AllowLargeFiles
+		_ = w.addTree(cleanRoot, cleanRoot, f.AllowLargeFiles)
 	}
 	return nil
 }
 
-func (w *FolderWatcher) addTree(root string, startDir string) error {
+func (w *FolderWatcher) addTree(root string, startDir string, allowLarge bool) error {
 	return filepath.WalkDir(startDir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || !d.IsDir() {
 			return nil
 		}
 		rel, relErr := filepath.Rel(root, p)
-		if relErr == nil && rel != "." && config.ShouldIgnore(rel) {
+		if relErr == nil && rel != "." && config.ShouldIgnoreForFolder(filepath.ToSlash(rel), allowLarge) {
 			return filepath.SkipDir
 		}
 		_ = w.fw.Add(p)
@@ -95,6 +99,9 @@ func (w *FolderWatcher) Run(ctx context.Context) {
 			return
 		}
 		timers[folderID] = time.AfterFunc(w.debounce, func() {
+			timersMu.Lock()
+			delete(timers, folderID)
+			timersMu.Unlock()
 			if w.onChange != nil {
 				w.onChange(folderID)
 			}
@@ -118,10 +125,12 @@ func (w *FolderWatcher) Run(ctx context.Context) {
 			w.mu.Lock()
 			matchedID := ""
 			matchedRoot := ""
+			matchedAllowLarge := false
 			for id, root := range w.roots {
 				if isInside(root, ev.Name) {
 					matchedID = id
 					matchedRoot = root
+					matchedAllowLarge = w.allowLarge[id]
 					break
 				}
 			}
@@ -132,14 +141,14 @@ func (w *FolderWatcher) Run(ctx context.Context) {
 			}
 
 			rel, err := filepath.Rel(matchedRoot, ev.Name)
-			if err != nil || config.ShouldIgnore(rel) {
+			if err != nil || config.ShouldIgnoreForFolder(filepath.ToSlash(rel), matchedAllowLarge) {
 				continue
 			}
 
 			// Se uma nova subpasta foi criada, adiciona watcher recursivo nela também (essencial no Linux inotify)
 			if ev.Op&(fsnotify.Create|fsnotify.Rename) != 0 {
 				if st, statErr := os.Stat(ev.Name); statErr == nil && st.IsDir() {
-					_ = w.addTree(matchedRoot, ev.Name)
+					_ = w.addTree(matchedRoot, ev.Name, matchedAllowLarge)
 				}
 			}
 

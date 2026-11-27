@@ -7,6 +7,7 @@ import {
   dialog,
   ipcMain,
   nativeImage,
+  session,
   shell,
 } from 'electron';
 import { ChildProcess, execFileSync, spawn } from 'node:child_process';
@@ -14,6 +15,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import type { AppUpdateCheckResult } from '@drivesync/shared';
 
 let mainWindow: BrowserWindow | null = null;
@@ -23,6 +26,25 @@ let daemonPort = 0;
 let isQuitting = false;
 let minimizeToTrayPref = true;
 let lastNotifiedVersion = '';
+let updateCheckInterval: NodeJS.Timeout | null = null;
+let lastUpdateAssetSha256: Record<string, string> = {};
+
+// Modo equilibrado de RAM (janela ≤ 250 MiB, segundo plano ≤ 150 MiB, daemon ≤ 50 MiB):
+// UI HTML/SVG leve não exige processo GPU dedicado.
+if (process.env.DRIVESYNC_ENABLE_GPU !== '1') {
+  app.disableHardwareAcceleration();
+}
+app.commandLine.appendSwitch('js-flags', '--max-old-space-size=160');
+app.commandLine.appendSwitch('renderer-process-limit', '1');
+app.commandLine.appendSwitch('disk-cache-size', '5242880');
+app.commandLine.appendSwitch('media-cache-size', '1');
+app.commandLine.appendSwitch(
+  'disable-features',
+  'AutofillServerCommunication,Translate,OptimizationHints,MediaRouter,SpareRendererForSitePerProcess,BackForwardCache',
+);
+if (process.platform === 'linux') {
+  app.commandLine.appendSwitch('disable-dev-shm-usage');
+}
 
 const RELEASE_API_URL =
   'https://api.github.com/repos/JoaoVitorSteffenDoNascimento/DriveSync/releases/latest';
@@ -42,32 +64,111 @@ function semVerCode(raw: string): number {
   return maj * 10000 + min * 100 + pat;
 }
 
-async function checkDesktopUpdate(notifyOs = true): Promise<AppUpdateCheckResult> {
-  const currentVersion = normalizeSemVer(app.getVersion()) || app.getVersion();
-  const res = await fetch(RELEASE_API_URL, {
-    headers: {
-      Accept: 'application/vnd.github+json',
-      'User-Agent': `DriveSync-Desktop/${currentVersion}`,
-    },
-  });
-  if (!res.ok) {
-    throw new Error(`GitHub Releases retornou HTTP ${res.status}`);
+function getInstalledAppVersion(): string {
+  // Em instalações Linux executadas via `electron /caminho/para/app`, `app.getVersion()`
+  // pode retornar a versão do runtime do Electron (ex.: 44.x) em vez do DriveSync.
+  const pkgCandidates = [
+    path.resolve(__dirname, '..', 'package.json'),
+    path.join(app.getAppPath(), 'package.json'),
+  ];
+  for (const pkgPath of pkgCandidates) {
+    try {
+      if (fs.existsSync(pkgPath)) {
+        const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as {
+          name?: string;
+          version?: string;
+        };
+        if (parsed.name === '@drivesync/desktop' && parsed.version) {
+          const norm = normalizeSemVer(parsed.version);
+          if (norm) return norm;
+        }
+      }
+    } catch {
+      // tenta próximo candidato
+    }
   }
-  const payload = (await res.json()) as {
+  return normalizeSemVer(app.getVersion()) || app.getVersion();
+}
+
+function getLocalRepoVersion(localRepo: string): string {
+  try {
+    const pkgPath = path.join(localRepo, 'package.json');
+    if (!fs.existsSync(pkgPath)) return '';
+    const parsed = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
+    return normalizeSemVer(parsed.version ?? '');
+  } catch {
+    return '';
+  }
+}
+
+async function checkDesktopUpdate(notifyOs = true): Promise<AppUpdateCheckResult> {
+  const currentVersion = getInstalledAppVersion();
+  const localRepo = !app.isPackaged ? findLocalRepoForUpdate() : null;
+  const localRepoVersion = localRepo ? getLocalRepoVersion(localRepo) : '';
+
+  let payload: {
     tag_name?: string;
     html_url?: string;
     body?: string;
     published_at?: string;
     assets?: Array<{ name?: string; browser_download_url?: string; size?: number }>;
-  };
+  } = {};
 
-  const latestVersion = normalizeSemVer(payload.tag_name ?? '') || currentVersion;
+  let githubErr: Error | null = null;
+  try {
+    const res = await fetch(RELEASE_API_URL, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(15000),
+      headers: {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': `DriveSync-Desktop/${currentVersion}`,
+        'Cache-Control': 'no-cache',
+      },
+    });
+    if (!res.ok) {
+      throw new Error(`GitHub Releases retornou HTTP ${res.status}`);
+    }
+    payload = (await res.json()) as typeof payload;
+  } catch (err) {
+    githubErr = err instanceof Error ? err : new Error(String(err));
+  }
+
+  const githubVersion = normalizeSemVer(payload.tag_name ?? '');
+  if (!githubVersion && !localRepoVersion && githubErr) {
+    throw githubErr;
+  }
+
+  let latestVersion = githubVersion || currentVersion;
+  let releaseNotes = payload.body;
+  if (localRepoVersion && semVerCode(localRepoVersion) > semVerCode(latestVersion)) {
+    latestVersion = localRepoVersion;
+    releaseNotes = `Atualização disponível no repositório local (v${localRepoVersion}).`;
+  }
+
   const hasUpdate = semVerCode(latestVersion) > semVerCode(currentVersion);
   const assets = Array.isArray(payload.assets) ? payload.assets : [];
-  const wantExt = process.platform === 'win32' ? /\.exe$/i : /\.AppImage$/i;
+  const macArch = process.arch === 'arm64' ? 'arm64' : 'x64';
+  const wantExt =
+    process.platform === 'win32'
+      ? /\.exe$/i
+      : process.platform === 'darwin'
+        ? /\.dmg$/i
+        : /\.AppImage$/i;
   const fallbackName =
-    process.platform === 'win32' ? 'DriveSync-Setup-Windows-x64.exe' : 'DriveSync-Linux-x64.AppImage';
-  const matched = assets.find((a) => typeof a.name === 'string' && wantExt.test(a.name));
+    process.platform === 'win32'
+      ? 'DriveSync-Setup-Windows-x64.exe'
+      : process.platform === 'darwin'
+        ? `DriveSync-macOS-${macArch}.dmg`
+        : 'DriveSync-Linux-x64.AppImage';
+  const matched =
+    (process.platform === 'darwin'
+      ? assets.find(
+          (a) =>
+            typeof a.name === 'string' &&
+            wantExt.test(a.name) &&
+            a.name.toLowerCase().includes(macArch),
+        )
+      : undefined) ?? assets.find((a) => typeof a.name === 'string' && wantExt.test(a.name));
   const assetName = matched?.name || fallbackName;
   const downloadUrl =
     matched?.browser_download_url ||
@@ -81,7 +182,7 @@ async function checkDesktopUpdate(notifyOs = true): Promise<AppUpdateCheckResult
     downloadUrl,
     assetName,
     assetSizeBytes: matched?.size,
-    releaseNotes: payload.body,
+    releaseNotes,
     publishedAt: payload.published_at,
     checkedAt: new Date().toISOString(),
   };
@@ -97,31 +198,91 @@ async function checkDesktopUpdate(notifyOs = true): Promise<AppUpdateCheckResult
         body: 'Clique para abrir o DriveSync e atualizar com 1 clique.',
       });
       n.on('click', () => {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          if (!mainWindow.isVisible()) mainWindow.show();
-          if (mainWindow.isMinimized()) mainWindow.restore();
-          mainWindow.focus();
-        }
+        openOrFocusMainWindow();
       });
       n.show();
     }
   }
 
+  // Se a release publicar arquivo de checksums (SHA256SUMS ou <asset>.sha256), guarda para validar no download
+  const checksumAsset = assets.find(
+    (a) =>
+      typeof a.name === 'string' &&
+      (/sha256sums/i.test(a.name) || a.name.toLowerCase() === `${assetName.toLowerCase()}.sha256`),
+  );
+  if (checksumAsset?.browser_download_url && isTrustedUpdateDownloadUrl(checksumAsset.browser_download_url)) {
+    void fetch(checksumAsset.browser_download_url, {
+      signal: AbortSignal.timeout(10000),
+      headers: { 'User-Agent': `DriveSync-Desktop/${currentVersion}` },
+    })
+      .then((r) => (r.ok ? r.text() : ''))
+      .then((txt) => {
+        const parsed: Record<string, string> = {};
+        for (const line of txt.split(/\r?\n/)) {
+          const m = /^([a-fA-F0-9]{64})\s+\*?(.+)$/.exec(line.trim());
+          if (m) parsed[path.basename(m[2].trim())] = m[1].toLowerCase();
+        }
+        if (Object.keys(parsed).length > 0) {
+          lastUpdateAssetSha256 = parsed;
+        }
+      })
+      .catch(() => {});
+  }
+
   return result;
 }
 
-async function downloadBinaryToFile(url: string, destPath: string): Promise<void> {
+const MAX_UPDATE_BINARY_BYTES = 512 * 1024 * 1024; // 512 MiB teto de segurança
+
+async function downloadBinaryToFile(url: string, destPath: string, expectedSha256?: string): Promise<void> {
   const res = await fetch(url, {
-    headers: { 'User-Agent': `DriveSync-Desktop/${app.getVersion()}` },
+    signal: AbortSignal.timeout(10 * 60 * 1000),
+    headers: { 'User-Agent': `DriveSync-Desktop/${getInstalledAppVersion()}` },
   });
   if (!res.ok) {
     throw new Error(`Falha no download da atualização (HTTP ${res.status}).`);
   }
-  const buf = Buffer.from(await res.arrayBuffer());
+  if (!res.body) {
+    throw new Error('Resposta de download sem corpo de dados.');
+  }
+  const contentLen = Number(res.headers.get('content-length') || 0);
+  if (contentLen > MAX_UPDATE_BINARY_BYTES) {
+    throw new Error('Arquivo de atualização excede o tamanho máximo permitido.');
+  }
+
   fs.mkdirSync(path.dirname(destPath), { recursive: true });
   const tmpPath = `${destPath}.tmp`;
-  fs.writeFileSync(tmpPath, buf);
-  fs.renameSync(tmpPath, destPath);
+  const hash = crypto.createHash('sha256');
+  let downloadedBytes = 0;
+
+  const meter = new Transform({
+    transform(chunk: Buffer, _enc, cb) {
+      downloadedBytes += chunk.length;
+      if (downloadedBytes > MAX_UPDATE_BINARY_BYTES) {
+        cb(new Error('Arquivo de atualização excede o limite de tamanho.'));
+        return;
+      }
+      hash.update(chunk);
+      cb(null, chunk);
+    },
+  });
+
+  try {
+    const webStream = res.body as unknown as import('node:stream/web').ReadableStream<Uint8Array>;
+    await pipeline(Readable.fromWeb(webStream), meter, fs.createWriteStream(tmpPath));
+    const actualSha256 = hash.digest('hex').toLowerCase();
+    if (expectedSha256 && actualSha256 !== expectedSha256.toLowerCase()) {
+      throw new Error('Falha na verificação de integridade (SHA-256 inválido).');
+    }
+    fs.renameSync(tmpPath, destPath);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {
+      // ignora erro de limpeza
+    }
+    throw err;
+  }
 }
 
 function findLocalRepoForUpdate(): string | null {
@@ -137,21 +298,57 @@ function findLocalRepoForUpdate(): string | null {
   return null;
 }
 
+function isTrustedUpdateDownloadUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'github.com') {
+      return parsed.pathname.startsWith('/JoaoVitorSteffenDoNascimento/DriveSync/releases/');
+    }
+    return (
+      host === 'objects.githubusercontent.com' ||
+      host === 'release-assets.githubusercontent.com'
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function installDesktopUpdate(rawDownloadUrl?: string): Promise<{
   started: boolean;
   mode: string;
   detail: string;
 }> {
+  const macFallbackAsset = `DriveSync-macOS-${process.arch === 'arm64' ? 'arm64' : 'x64'}.dmg`;
   const fallbackUrl =
     process.platform === 'win32'
       ? 'https://github.com/JoaoVitorSteffenDoNascimento/DriveSync/releases/latest/download/DriveSync-Setup-Windows-x64.exe'
-      : 'https://github.com/JoaoVitorSteffenDoNascimento/DriveSync/releases/latest/download/DriveSync-Linux-x64.AppImage';
+      : process.platform === 'darwin'
+        ? `https://github.com/JoaoVitorSteffenDoNascimento/DriveSync/releases/latest/download/${macFallbackAsset}`
+        : 'https://github.com/JoaoVitorSteffenDoNascimento/DriveSync/releases/latest/download/DriveSync-Linux-x64.AppImage';
   const targetUrl =
-    rawDownloadUrl && rawDownloadUrl.startsWith('https://') ? rawDownloadUrl : fallbackUrl;
+    rawDownloadUrl && isTrustedUpdateDownloadUrl(rawDownloadUrl) ? rawDownloadUrl : fallbackUrl;
+  const targetAssetName = path.basename(new URL(targetUrl).pathname);
+  const expectedSha256 = lastUpdateAssetSha256[targetAssetName];
+
+  if (process.platform === 'darwin') {
+    const dmgPath = path.join(os.homedir(), 'Downloads', 'DriveSync-Update.dmg');
+    await downloadBinaryToFile(targetUrl, dmgPath, expectedSha256);
+    const openError = await shell.openPath(dmgPath);
+    if (openError) {
+      throw new Error(`Não foi possível abrir o instalador .dmg: ${openError}`);
+    }
+    return {
+      started: true,
+      mode: 'macos_dmg',
+      detail: 'DriveSync-Update.dmg baixado em ~/Downloads e aberto. Arraste o DriveSync para Aplicativos.',
+    };
+  }
 
   if (process.platform === 'win32') {
     const installerPath = path.join(os.tmpdir(), 'DriveSync-Setup-Update.exe');
-    await downloadBinaryToFile(targetUrl, installerPath);
+    await downloadBinaryToFile(targetUrl, installerPath, expectedSha256);
     const child = spawn(installerPath, [], { detached: true, stdio: 'ignore' });
     child.unref();
     isQuitting = true;
@@ -166,7 +363,7 @@ async function installDesktopUpdate(rawDownloadUrl?: string): Promise<{
   if (process.platform === 'linux') {
     const runningAppImage = process.env.APPIMAGE;
     if (runningAppImage) {
-      await downloadBinaryToFile(targetUrl, runningAppImage);
+      await downloadBinaryToFile(targetUrl, runningAppImage, expectedSha256);
       fs.chmodSync(runningAppImage, 0o755);
       app.relaunch({ execPath: runningAppImage });
       isQuitting = true;
@@ -183,7 +380,7 @@ async function installDesktopUpdate(rawDownloadUrl?: string): Promise<{
       const localBin = path.join(os.homedir(), '.local', 'bin', 'drivesync');
       const updaterScript = [
         'sleep 1',
-        `git -C ${JSON.stringify(localRepo)} pull --ff-only`,
+        `if [ -z "$(git -C ${JSON.stringify(localRepo)} status --porcelain)" ]; then git -C ${JSON.stringify(localRepo)} pull --ff-only || true; fi`,
         `bash ${JSON.stringify(path.join(localRepo, 'packaging', 'scripts', 'install-local-linux.sh'))}`,
         `setsid -f ${JSON.stringify(localBin)} </dev/null >/dev/null 2>&1`,
       ].join(' && ');
@@ -199,7 +396,7 @@ async function installDesktopUpdate(rawDownloadUrl?: string): Promise<{
     }
 
     const appImageDest = path.join(os.homedir(), '.local', 'share', 'drivesync', 'DriveSync.AppImage');
-    await downloadBinaryToFile(targetUrl, appImageDest);
+    await downloadBinaryToFile(targetUrl, appImageDest, expectedSha256);
     fs.chmodSync(appImageDest, 0o755);
     const child = spawn(appImageDest, [], { detached: true, stdio: 'ignore' });
     child.unref();
@@ -322,6 +519,52 @@ async function performDesktopUninstall(purgeData = false): Promise<{ started: bo
     };
   }
 
+  if (process.platform === 'darwin') {
+    const home = os.homedir();
+    const launchAgentPlist = path.join(home, 'Library', 'LaunchAgents', 'com.drivesync.daemon.plist');
+    const userAppBundle = path.join(home, 'Applications', 'DriveSync.app');
+    const userLocalDir = path.join(home, 'Applications', 'DriveSync');
+    const systemAppBundle = '/Applications/DriveSync.app';
+    const appSupportDir = path.join(home, 'Library', 'Application Support', 'DriveSync');
+    const logsDir = path.join(home, 'Library', 'Logs', 'DriveSync');
+
+    const pathsToRemove = [
+      launchAgentPlist,
+      userLocalDir,
+      userAppBundle,
+      path.join(home, '.local', 'bin', 'drivesync'),
+      path.join(home, '.local', 'bin', 'drivesync-uninstall'),
+    ];
+    if (purgeData) {
+      pathsToRemove.push(appSupportDir, logsDir, app.getPath('userData'));
+    }
+
+    const lines = [
+      'sleep 0.6',
+      `if [ -f ${JSON.stringify(launchAgentPlist)} ]; then launchctl unload ${JSON.stringify(launchAgentPlist)} >/dev/null 2>&1 || true; fi`,
+      'for target in "$@"; do rm -rf "$target"; done',
+    ];
+    const child = spawn('bash', ['-c', lines.join('; '), '--', ...pathsToRemove], {
+      detached: true,
+      stdio: 'ignore',
+    });
+    child.unref();
+
+    const hasSystemBundle = fs.existsSync(systemAppBundle);
+    if (hasSystemBundle) {
+      await shell.openPath('/Applications');
+    }
+
+    isQuitting = true;
+    setTimeout(() => app.quit(), 300);
+    return {
+      started: true,
+      detail: hasSystemBundle
+        ? 'LaunchAgent e arquivos locais removidos. A pasta /Applications foi aberta para mover DriveSync.app para o Lixo.'
+        : 'Desinstalação concluída no macOS (LaunchAgent e ~/Applications/DriveSync removidos). Suas pastas sincronizadas permanecem intactas.',
+    };
+  }
+
   return { started: false, detail: 'Desinstalação direta não suportada neste sistema.' };
 }
 
@@ -362,12 +605,13 @@ const TRAY_ICON_SVG = `
 
 function createTrayIcon() {
   const dataUrl = 'data:image/svg+xml;base64,' + Buffer.from(TRAY_ICON_SVG).toString('base64');
-  return nativeImage.createFromDataURL(dataUrl).resize({ width: 20, height: 20 });
+  const size = process.platform === 'darwin' ? 18 : 20;
+  return nativeImage.createFromDataURL(dataUrl).resize({ width: size, height: size });
 }
 
 function resolveEngineLaunch(): { command: string; args: string[]; cwd?: string } {
   const binName = process.platform === 'win32' ? 'drivesyncd.exe' : 'drivesyncd';
-  const commonArgs = ['--port', '0', '--token', sessionToken];
+  const commonArgs = ['--port', '0'];
 
   if (process.env.DRIVESYNC_ENGINE_BIN && fs.existsSync(process.env.DRIVESYNC_ENGINE_BIN)) {
     return { command: process.env.DRIVESYNC_ENGINE_BIN, args: commonArgs };
@@ -383,6 +627,19 @@ function resolveEngineLaunch(): { command: string; args: string[]; cwd?: string 
     return { command: localBundledBin, args: commonArgs };
   }
 
+  if (process.platform === 'darwin') {
+    const macArchDir = process.arch === 'arm64' ? 'mac-arm64' : 'mac-x64';
+    const macCandidates = [
+      path.resolve(__dirname, '..', 'resources', 'bin', macArchDir, binName),
+      path.resolve(__dirname, '..', 'resources', 'bin', 'mac', binName),
+    ];
+    for (const candidate of macCandidates) {
+      if (fs.existsSync(candidate)) {
+        return { command: candidate, args: commonArgs };
+      }
+    }
+  }
+
   const devBin = path.resolve(__dirname, '..', '..', 'engine', 'bin', binName);
   if (fs.existsSync(devBin)) {
     return { command: devBin, args: commonArgs };
@@ -396,11 +653,35 @@ function resolveEngineLaunch(): { command: string; args: string[]; cwd?: string 
   };
 }
 
+function resolveDaemonMemoryEnv(): { GOMEMLIMIT: string; GOGC: string } {
+  const profile = process.env.DRIVESYNC_MEMORY_PROFILE || 'balanced';
+  let defaultMemLimit = '64MiB';
+  let defaultGoGc = '40';
+  if (profile === 'ultra_light') {
+    defaultMemLimit = '40MiB';
+    defaultGoGc = '25';
+  } else if (profile === 'performance') {
+    defaultMemLimit = '128MiB';
+    defaultGoGc = '75';
+  }
+  return {
+    GOMEMLIMIT: process.env.GOMEMLIMIT || defaultMemLimit,
+    GOGC: process.env.GOGC || defaultGoGc,
+  };
+}
+
 function startDaemon(): Promise<number> {
   return new Promise((resolve, reject) => {
     const launch = resolveEngineLaunch();
+    const memEnv = resolveDaemonMemoryEnv();
     const child = spawn(launch.command, launch.args, {
       cwd: launch.cwd,
+      env: {
+        ...process.env,
+        DRIVESYNC_TOKEN: sessionToken,
+        GOMEMLIMIT: memEnv.GOMEMLIMIT,
+        GOGC: memEnv.GOGC,
+      },
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
     });
@@ -476,6 +757,19 @@ async function triggerSyncAllFromTray() {
   }
 }
 
+function openOrFocusMainWindow() {
+  if (process.platform === 'darwin' && app.dock) {
+    void app.dock.show();
+  }
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (!mainWindow.isVisible()) mainWindow.show();
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+    return;
+  }
+  createWindow();
+}
+
 function setupTray() {
   if (tray) return;
   tray = new Tray(createTrayIcon());
@@ -484,10 +778,7 @@ function setupTray() {
     {
       label: 'Abrir DriveSync',
       click: () => {
-        if (mainWindow) {
-          mainWindow.show();
-          mainWindow.focus();
-        }
+        openOrFocusMainWindow();
       },
     },
     {
@@ -507,14 +798,14 @@ function setupTray() {
   ]);
   tray.setContextMenu(menu);
   tray.on('double-click', () => {
-    if (mainWindow) {
-      mainWindow.show();
-      mainWindow.focus();
-    }
+    openOrFocusMainWindow();
   });
 }
 
 function createWindow() {
+  if (process.platform === 'darwin' && app.dock) {
+    void app.dock.show();
+  }
   const iconCandidate = path.resolve(__dirname, '..', 'build', 'icon.png');
   mainWindow = new BrowserWindow({
     width: 1020,
@@ -528,32 +819,66 @@ function createWindow() {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
+      spellcheck: false,
     },
   });
 
+  // Segurança: bloqueia popups e navegações inesperadas dentro da janela do app
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === 'https:') {
+        void shell.openExternal(parsed.toString());
+      }
+    } catch {
+      // ignora URL inválida
+    }
+    return { action: 'deny' };
+  });
+
   const devServerUrl = process.env.VITE_DEV_SERVER_URL;
+  mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
+    if (devServerUrl && targetUrl.startsWith(devServerUrl)) return;
+    if (targetUrl.startsWith('file://')) return;
+    event.preventDefault();
+  });
+
   if (devServerUrl) {
     void mainWindow.loadURL(devServerUrl);
   } else {
     void mainWindow.loadFile(path.resolve(__dirname, '..', 'dist', 'index.html'));
   }
 
-  mainWindow.on('close', (event) => {
-    if (!isQuitting && minimizeToTrayPref) {
-      event.preventDefault();
-      mainWindow?.hide();
-    }
-  });
-
+  // Ao fechar com minimizar para bandeja ativo, destruímos o BrowserWindow (liberando
+  // o processo Chromium da RAM) e limpamos caches residuais da sessão até reabrir.
   mainWindow.on('closed', () => {
     mainWindow = null;
+    if (!isQuitting) {
+      if (process.platform === 'darwin' && app.dock && minimizeToTrayPref) {
+        app.dock.hide();
+      }
+      void session.defaultSession.clearCache().catch(() => {});
+      void session.defaultSession.clearCodeCaches({}).catch(() => {});
+      void session.defaultSession.clearHostResolverCache().catch(() => {});
+    }
   });
 }
 
 function applyAutoStart(enabled: boolean) {
+  if (process.platform === 'darwin') {
+    app.setLoginItemSettings({
+      openAtLogin: enabled,
+      openAsHidden: enabled,
+      args: enabled ? ['--minimized'] : [],
+    });
+    return;
+  }
   if (process.platform === 'win32') {
-    app.setLoginItemSettings({ openAtLogin: enabled });
+    app.setLoginItemSettings({
+      openAtLogin: enabled,
+      args: enabled ? ['--minimized'] : [],
+    });
     return;
   }
   if (process.platform === 'linux') {
@@ -583,7 +908,7 @@ function applyAutoStart(enabled: boolean) {
       'Type=Application',
       'Name=DriveSync',
       'Comment=Sincronização simples com Google Drive',
-      `Exec=${execCmd}`,
+      `Exec=${execCmd} --minimized`,
       'Icon=drivesync',
       'Terminal=false',
       'X-GNOME-Autostart-enabled=true',
@@ -670,7 +995,10 @@ function registerIPC() {
 
   ipcMain.handle('shell:open-external', async (_ev, rawUrl: string) => {
     const parsed = new URL(rawUrl);
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    const isLocalHttp =
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost');
+    if (parsed.protocol !== 'https:' && !isLocalHttp) {
       throw new Error('Protocolo de URL não permitido');
     }
     await shell.openExternal(parsed.toString());
@@ -723,11 +1051,7 @@ if (!gotLock) {
   app.quit();
 } else {
   app.on('second-instance', (_ev, commandLine) => {
-    if (mainWindow) {
-      if (!mainWindow.isVisible()) mainWindow.show();
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.focus();
-    }
+    openOrFocusMainWindow();
     if (commandLine.includes('--uninstall') || commandLine.includes('uninstall')) {
       handleInteractiveUninstallDialog();
     }
@@ -760,11 +1084,17 @@ if (!gotLock) {
         // mantém padrão true
       }
       setupTray();
-      createWindow();
+      const startMinimized =
+        process.argv.includes('--minimized') || process.argv.includes('--tray');
+      if (!startMinimized || !minimizeToTrayPref) {
+        createWindow();
+      } else if (process.platform === 'darwin' && app.dock) {
+        app.dock.hide();
+      }
       setTimeout(() => {
         void checkDesktopUpdate(true).catch(() => {});
       }, 5000);
-      setInterval(() => {
+      updateCheckInterval = setInterval(() => {
         void checkDesktopUpdate(true).catch(() => {});
       }, 30 * 60 * 1000);
     } catch (err) {
@@ -776,8 +1106,16 @@ if (!gotLock) {
     }
   });
 
+  app.on('activate', () => {
+    openOrFocusMainWindow();
+  });
+
   app.on('before-quit', () => {
     isQuitting = true;
+    if (updateCheckInterval) {
+      clearInterval(updateCheckInterval);
+      updateCheckInterval = null;
+    }
     stopDaemon();
   });
 

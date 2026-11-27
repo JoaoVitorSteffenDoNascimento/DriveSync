@@ -4,13 +4,13 @@ O **DriveSync** segue normas internacionais amplamente adotadas no mercado de so
 
 ---
 
-## 1. Semantic Versioning 2.0.0 (`vMAJOR.MINOR.PATCH`)
+## 1. Padrão de Versionamento (`vMAJOR.MINOR.PATCH`)
 
-Todas as versões e tags seguem estritamente o formato `MAJOR.MINOR.PATCH` (ex.: `0.2.0`) e tags Git com prefixo `v` (ex.: `v0.2.0`):
+Todas as versões e tags seguem o formato `MAJOR.MINOR.PATCH` (ex.: `0.6.0`) e tags Git com prefixo `v` (ex.: `v0.6.0`):
 
-- **MAJOR (`X.0.0`)**: mudanças incompatíveis de protocolo, banco local ou arquitetura principal.
-- **MINOR (`0.X.0`)**: novos recursos mantendo compatibilidade (ex.: `0.2.0` com descoberta automática de pastas da conta, lista de dispositivos conectados e escolha de pasta de armazenamento).
-- **PATCH (`0.1.X`)**: apenas correções de bugs e ajustes internos sem quebra de contrato.
+- **MAJOR (`+1`, ex.: `1.0.0`, `2.0.0`)**: nova funcionalidade.
+- **MINOR (`+0.1`, ex.: `0.6.0` -> `0.7.0`)**: mudanças de design, correções visuais ou pequenos ajustes de comportamento (ex.: correção de notificação).
+- **PATCH (`+0.0.1`, ex.: `0.6.0` -> `0.6.1`)**: correções de segurança, desempenho ou otimizações internas.
 
 > **Regra de imutabilidade:** nunca sobrescreva uma tag já publicada em produção (`v0.1.0`, `v0.2.0`, etc.). Cada nova atualização ou correção recebe o próximo número de versão antes de gerar os binários.
 

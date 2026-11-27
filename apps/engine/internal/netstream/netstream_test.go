@@ -1,0 +1,443 @@
+package netstream
+
+import (
+	"bytes"
+	"context"
+	"encoding/xml"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/brendha/drivesync/engine/internal/config"
+	"github.com/brendha/drivesync/engine/internal/db"
+	"github.com/brendha/drivesync/engine/internal/drive"
+)
+
+type fakeCloudReader struct {
+	data      []byte
+	downloads atomic.Int64
+}
+
+func (f *fakeCloudReader) DownloadRange(_ context.Context, _ string, start, end int64) ([]byte, int64, error) {
+	f.downloads.Add(1)
+	if start >= int64(len(f.data)) {
+		return nil, int64(len(f.data)), io.EOF
+	}
+	if end >= int64(len(f.data)) {
+		end = int64(len(f.data)) - 1
+	}
+	out := make([]byte, end-start+1)
+	copy(out, f.data[start:end+1])
+	return out, int64(len(f.data)), nil
+}
+
+func (f *fakeCloudReader) GetFileMeta(_ context.Context, fileID string) (drive.RemoteEntry, error) {
+	return drive.RemoteEntry{
+		ID:      fileID,
+		Name:    "shadow-of-the-colossus.iso",
+		Size:    int64(len(f.data)),
+		ModTime: time.Now(),
+	}, nil
+}
+
+func setupTestStreamServer(t *testing.T, cloud CloudRangeReader) (*Server, *db.Store, config.SyncFolderConfig) {
+	t.Helper()
+	tmp := t.TempDir()
+	store, err := db.Open(filepath.Join(tmp, "stream.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	folderDir := filepath.Join(tmp, "JogosPS2")
+	if err := os.MkdirAll(folderDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Cria pseudo-ISO de 128 KiB para testar seeks HTTP Range
+	isoContent := make([]byte, 128*1024)
+	for i := range isoContent {
+		isoContent[i] = byte(i % 251)
+	}
+	copy(isoContent[0x8000:], []byte("CD001PLAYSTATION2_ISO"))
+	if err := os.WriteFile(filepath.Join(folderDir, "god-of-war.iso"), isoContent, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	folder := config.SyncFolderConfig{
+		ID:        "folder-ps2",
+		Name:      "Jogos PS2",
+		LocalPath: folderDir,
+		Kind:      config.FolderKindPersonal,
+	}
+	if err := store.UpsertFolder(folder); err != nil {
+		t.Fatal(err)
+	}
+
+	srv, err := NewServer(store, tmp, func(context.Context) (CloudRangeReader, error) {
+		return cloud, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return srv, store, folder
+}
+
+func TestLocalHTTPByteRange206(t *testing.T) {
+	srv, _, _ := setupTestStreamServer(t, nil)
+	handler := srv.Handler()
+
+	// Busca exatamente o descritor ISO9660 no offset 0x8000 (32768)
+	req := httptest.NewRequest(http.MethodGet, "/files/folder-ps2/god-of-war.iso", nil)
+	req.Header.Set("Range", "bytes=32768-32788")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusPartialContent {
+		t.Fatalf("esperava 206 Partial Content, obtido %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := rec.Body.String(); got != "CD001PLAYSTATION2_ISO" {
+		t.Fatalf("conteúdo Range inesperado: %q", got)
+	}
+	if rec.Header().Get("Accept-Ranges") != "bytes" {
+		t.Fatalf("Accept-Ranges ausente: %v", rec.Header())
+	}
+	st := srv.Status()
+	if st.RangeRequests != 1 || st.BytesServed != 21 {
+		t.Fatalf("estatísticas inesperadas: rangeRequests=%d bytesServed=%d", st.RangeRequests, st.BytesServed)
+	}
+}
+
+func TestCloudStreamingBlockCacheLRUAndPrefetch(t *testing.T) {
+	cloudPayload := bytes.Repeat([]byte("PS2ISO-BLOCK-DATA-"), 2000) // ~36 KiB
+	fake := &fakeCloudReader{data: cloudPayload}
+	srv, _, _ := setupTestStreamServer(t, fake)
+
+	// Usa blocos de 4 KiB e teto de 8 KiB para testar eviction LRU facilmente
+	bc, err := NewBlockCache(filepath.Join(t.TempDir(), "lru"), 8*1024, 4*1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.SetBlockCache(bc)
+
+	// 1. PrefetchHeader deve carregar blocos 0 e 1 (8 KiB)
+	blocks, loadedBytes, err := srv.PrefetchHeader(context.Background(), "cloud-iso-1", int64(len(cloudPayload)))
+	if err != nil {
+		t.Fatalf("PrefetchHeader falhou: %v", err)
+	}
+	if blocks != 2 || loadedBytes != 8*1024 {
+		t.Fatalf("esperava 2 blocos (8192 bytes), obtido %d blocos (%d bytes)", blocks, loadedBytes)
+	}
+	if fake.downloads.Load() != 2 {
+		t.Fatalf("esperava 2 downloads remotos no prefetch, obtido %d", fake.downloads.Load())
+	}
+
+	// 2. Requisição Range dentro do bloco 0 deve ser 100% cache hit (zero novos downloads!)
+	handler := srv.Handler()
+	reqHit := httptest.NewRequest(http.MethodGet, "/cloud/folder-ps2/cloud-iso-1/sotc.iso", nil)
+	reqHit.Header.Set("Range", "bytes=100-199")
+	recHit := httptest.NewRecorder()
+	handler.ServeHTTP(recHit, reqHit)
+	if recHit.Code != http.StatusPartialContent {
+		t.Fatalf("esperava 206 no cloud stream, obtido %d: %s", recHit.Code, recHit.Body.String())
+	}
+	if !bytes.Equal(recHit.Body.Bytes(), cloudPayload[100:200]) {
+		t.Fatal("payload retornado pelo cloud stream não bate com origem")
+	}
+	if fake.downloads.Load() != 2 {
+		t.Fatalf("esperava cache hit sem novos downloads, obtido %d downloads", fake.downloads.Load())
+	}
+
+	// 3. Requisição em bloco 5 força eviction LRU (teto = 8 KiB -> máx 2 blocos em disco)
+	reqEvict := httptest.NewRequest(http.MethodGet, "/cloud/folder-ps2/cloud-iso-1/sotc.iso", nil)
+	reqEvict.Header.Set("Range", "bytes=20480-20579")
+	recEvict := httptest.NewRecorder()
+	handler.ServeHTTP(recEvict, reqEvict)
+	if recEvict.Code != http.StatusPartialContent {
+		t.Fatalf("esperava 206 após seek distante, obtido %d", recEvict.Code)
+	}
+	hits, _, curBytes, maxBytes := bc.Stats()
+	if hits == 0 || curBytes > maxBytes {
+		t.Fatalf("LRU fora do limite: hits=%d cur=%d max=%d", hits, curBytes, maxBytes)
+	}
+}
+
+func TestWebDAVPropfindAndRangeGet(t *testing.T) {
+	srv, _, _ := setupTestStreamServer(t, nil)
+	handler := srv.Handler()
+
+	// OPTIONS /dav/
+	reqOpt := httptest.NewRequest(http.MethodOptions, "/dav/", nil)
+	recOpt := httptest.NewRecorder()
+	handler.ServeHTTP(recOpt, reqOpt)
+	if recOpt.Code != http.StatusOK || recOpt.Header().Get("DAV") != "1" {
+		t.Fatalf("OPTIONS WebDAV falhou: code=%d DAV=%q", recOpt.Code, recOpt.Header().Get("DAV"))
+	}
+
+	// PROPFIND /dav/folder-ps2/
+	reqPF := httptest.NewRequest("PROPFIND", "/dav/folder-ps2/", nil)
+	reqPF.Header.Set("Depth", "1")
+	recPF := httptest.NewRecorder()
+	handler.ServeHTTP(recPF, reqPF)
+	if recPF.Code != http.StatusMultiStatus {
+		t.Fatalf("esperava 207 Multi-Status, obtido %d: %s", recPF.Code, recPF.Body.String())
+	}
+
+	var parsed struct {
+		Responses []struct {
+			Href string `xml:"href"`
+		} `xml:"response"`
+	}
+	if err := xml.Unmarshal(recPF.Body.Bytes(), &parsed); err != nil {
+		t.Fatalf("XML WebDAV inválido: %v", err)
+	}
+	foundISO := false
+	for _, r := range parsed.Responses {
+		if strings.HasSuffix(r.Href, "/god-of-war.iso") {
+			foundISO = true
+		}
+	}
+	if !foundISO {
+		t.Fatalf("god-of-war.iso não apareceu no PROPFIND: %+v", parsed.Responses)
+	}
+
+	// GET Range via /dav/
+	reqGet := httptest.NewRequest(http.MethodGet, "/dav/folder-ps2/god-of-war.iso", nil)
+	reqGet.Header.Set("Range", "bytes=32768-32772")
+	recGet := httptest.NewRecorder()
+	handler.ServeHTTP(recGet, reqGet)
+	if recGet.Code != http.StatusPartialContent || recGet.Body.String() != "CD001" {
+		t.Fatalf("GET Range WebDAV falhou: code=%d body=%q", recGet.Code, recGet.Body.String())
+	}
+
+	// Escrita WebDAV deve ser bloqueada (somente leitura)
+	reqPut := httptest.NewRequest(http.MethodPut, "/dav/folder-ps2/hack.txt", strings.NewReader("nope"))
+	recPut := httptest.NewRecorder()
+	handler.ServeHTTP(recPut, reqPut)
+	if recPut.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("esperava 405 em PUT WebDAV, obtido %d", recPut.Code)
+	}
+}
+
+func TestShareLinksValidExpiredAndQRSVG(t *testing.T) {
+	srv, _, _ := setupTestStreamServer(t, nil)
+	handler := srv.Handler()
+
+	link, err := srv.CreateShareLink("folder-ps2", "god-of-war.iso", 30)
+	if err != nil {
+		t.Fatalf("CreateShareLink: %v", err)
+	}
+	if !strings.HasPrefix(link.QRSVG, "<svg ") || !strings.HasSuffix(link.QRSVG, "</svg>") {
+		t.Fatalf("QR SVG inválido: %q", link.QRSVG[:min(80, len(link.QRSVG))])
+	}
+
+	// Link válido -> 200 OK
+	reqValid := httptest.NewRequest(http.MethodGet, "/share/"+link.Token, nil)
+	recValid := httptest.NewRecorder()
+	handler.ServeHTTP(recValid, reqValid)
+	if recValid.Code != http.StatusOK || recValid.Body.Len() != 128*1024 {
+		t.Fatalf("share link válido falhou: code=%d len=%d", recValid.Code, recValid.Body.Len())
+	}
+
+	// Link expirado -> 410 Gone
+	srv.RevokeShareLink(link.Token)
+	reqExp := httptest.NewRequest(http.MethodGet, "/share/"+link.Token, nil)
+	recExp := httptest.NewRecorder()
+	handler.ServeHTTP(recExp, reqExp)
+	if recExp.Code != http.StatusGone {
+		t.Fatalf("esperava 410 Gone para share expirado, obtido %d", recExp.Code)
+	}
+}
+
+type slowCloudReader struct {
+	data      []byte
+	delay     time.Duration
+	downloads atomic.Int64
+}
+
+func (s *slowCloudReader) DownloadRange(_ context.Context, _ string, start, end int64) ([]byte, int64, error) {
+	s.downloads.Add(1)
+	if s.delay > 0 {
+		time.Sleep(s.delay)
+	}
+	if start >= int64(len(s.data)) {
+		return nil, int64(len(s.data)), io.EOF
+	}
+	if end >= int64(len(s.data)) {
+		end = int64(len(s.data)) - 1
+	}
+	out := make([]byte, end-start+1)
+	copy(out, s.data[start:end+1])
+	return out, int64(len(s.data)), nil
+}
+
+func (s *slowCloudReader) GetFileMeta(_ context.Context, fileID string) (drive.RemoteEntry, error) {
+	return drive.RemoteEntry{
+		ID:      fileID,
+		Name:    "multiplayer-iso.bin",
+		Size:    int64(len(s.data)),
+		ModTime: time.Now(),
+	}, nil
+}
+
+func TestMultiPlayerSingleflightRAMCacheAndReadAhead(t *testing.T) {
+	payload := bytes.Repeat([]byte("MP-LOW-LATENCY-"), 2048) // ~30 KiB (8 blocos de 4 KiB)
+	slow := &slowCloudReader{data: payload, delay: 35 * time.Millisecond}
+	srv, _, _ := setupTestStreamServer(t, slow)
+
+	bc, err := NewBlockCache(filepath.Join(t.TempDir(), "mp-cache"), 64*1024, 4*1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bc.SetRAMMaxBytes(32 * 1024)
+	srv.SetBlockCache(bc)
+	handler := srv.Handler()
+
+	// 1) 12 jogadores simultâneos pedindo exatamente o mesmo bloco (bloco 0) -> singleflight deve fazer APENAS 1 download!
+	const players = 12
+	var wg sync.WaitGroup
+	errs := make(chan string, players)
+	for i := 0; i < players; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			req := httptest.NewRequest(http.MethodGet, "/cloud/folder-ps2/mp-game-1/game.iso", nil)
+			req.Header.Set("Range", "bytes=0-127")
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != http.StatusPartialContent {
+				errs <- "status != 206"
+				return
+			}
+			if !bytes.Equal(rec.Body.Bytes(), payload[:128]) {
+				errs <- "payload divergente"
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for e := range errs {
+		t.Fatalf("erro em cliente concorrente: %s", e)
+	}
+	if dl := slow.downloads.Load(); dl != 1 {
+		t.Fatalf("singleflight falhou: esperava exatamente 1 download remoto para %d jogadores, obtido %d", players, dl)
+	}
+
+	st := srv.Status()
+	if st.CoalescedWaits == 0 {
+		t.Fatalf("esperava CoalescedWaits > 0 para 12 jogadores simultâneos, obtido %d", st.CoalescedWaits)
+	}
+	if st.AvgCloudLatencyMs <= 0 || st.LastCloudLatencyMs <= 0 {
+		t.Fatalf("esperava métricas de latência nuvem > 0, obtido avg=%d last=%d", st.AvgCloudLatencyMs, st.LastCloudLatencyMs)
+	}
+
+	// 2) Próximo jogador lendo bloco 0 deve vir 100% do L1 RAM Cache (0 downloads extras, ramCacheHits > 0)
+	reqRam := httptest.NewRequest(http.MethodGet, "/cloud/folder-ps2/mp-game-1/game.iso", nil)
+	reqRam.Header.Set("Range", "bytes=64-191")
+	recRam := httptest.NewRecorder()
+	handler.ServeHTTP(recRam, reqRam)
+	if recRam.Code != http.StatusPartialContent || !bytes.Equal(recRam.Body.Bytes(), payload[64:192]) {
+		t.Fatalf("leitura via RAM L1 falhou: code=%d", recRam.Code)
+	}
+	if slow.downloads.Load() != 1 {
+		t.Fatalf("esperava 0 novos downloads após hit em L1 RAM, obtido %d", slow.downloads.Load())
+	}
+	stAfterRam := srv.Status()
+	if stAfterRam.RAMCacheHits == 0 || stAfterRam.RAMCacheBytes == 0 {
+		t.Fatalf("esperava RAMCacheHits > 0 e RAMCacheBytes > 0, obtido hits=%d bytes=%d", stAfterRam.RAMCacheHits, stAfterRam.RAMCacheBytes)
+	}
+
+	// 3) Leitura sequencial (blocos 0 -> 1) dispara read-ahead em background para blocos 2 e 3
+	reqSeq := httptest.NewRequest(http.MethodGet, "/cloud/folder-ps2/mp-game-1/game.iso", nil)
+	reqSeq.Header.Set("Range", "bytes=0-8191")
+	recSeq := httptest.NewRecorder()
+	handler.ServeHTTP(recSeq, reqSeq)
+	if recSeq.Code != http.StatusPartialContent || len(recSeq.Body.Bytes()) != 8192 {
+		t.Fatalf("leitura sequencial 0-8191 falhou: code=%d len=%d", recSeq.Code, len(recSeq.Body.Bytes()))
+	}
+	// Aguarda brevemente o read-ahead assíncrono terminar
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if bc.Has("mp-game-1", 2) {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if !bc.Has("mp-game-1", 2) {
+		t.Fatal("esperava bloco 2 pré-carregado no cache via read-ahead sequencial")
+	}
+}
+
+func TestWebDAVCloudOnlyPropfindAndRangeStream(t *testing.T) {
+	romData := bytes.Repeat([]byte("GBA-ROM-CLOUD-STREAM-"), 1024) // 21 KiB
+	fakeCloud := &fakeCloudReader{data: romData}
+	srv, store, folder := setupTestStreamServer(t, fakeCloud)
+	handler := srv.Handler()
+
+	// Registra arquivo somente na nuvem (não existe em folder.LocalPath)
+	err := store.UpsertSyncedFile(db.SyncedFileRecord{
+		FolderID:      folder.ID,
+		RelativePath:  "Biblioteca/GBA/Celeste.gba",
+		RemoteFileID:  "gdrive-celeste-123",
+		RemoteModTime: time.Now().UTC().Format(time.RFC3339),
+		LocalSize:     int64(len(romData)),
+		Origin:        "remote",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1) PROPFIND na raiz da pasta deve listar tanto o arquivo local quanto a pasta virtual Biblioteca/
+	reqRoot := httptest.NewRequest("PROPFIND", "/dav/"+folder.ID+"/", nil)
+	reqRoot.Header.Set("Depth", "1")
+	recRoot := httptest.NewRecorder()
+	handler.ServeHTTP(recRoot, reqRoot)
+	if recRoot.Code != http.StatusMultiStatus {
+		t.Fatalf("PROPFIND raiz falhou: %d %s", recRoot.Code, recRoot.Body.String())
+	}
+	if !strings.Contains(recRoot.Body.String(), "god-of-war.iso") || !strings.Contains(recRoot.Body.String(), "/Biblioteca/") {
+		t.Fatalf("esperava god-of-war.iso e pasta virtual Biblioteca/ no PROPFIND raiz: %s", recRoot.Body.String())
+	}
+
+	// 2) PROPFIND na subpasta virtual Biblioteca/GBA/ (inexistente no disco local)
+	reqSub := httptest.NewRequest("PROPFIND", "/dav/"+folder.ID+"/Biblioteca/GBA/", nil)
+	reqSub.Header.Set("Depth", "1")
+	recSub := httptest.NewRecorder()
+	handler.ServeHTTP(recSub, reqSub)
+	if recSub.Code != http.StatusMultiStatus {
+		t.Fatalf("PROPFIND subpasta virtual falhou: %d %s", recSub.Code, recSub.Body.String())
+	}
+	if !strings.Contains(recSub.Body.String(), "Celeste.gba") {
+		t.Fatalf("esperava Celeste.gba no PROPFIND da subpasta virtual: %s", recSub.Body.String())
+	}
+
+	// 3) PROPFIND Depth 0 diretamente no arquivo somente na nuvem
+	reqFileProp := httptest.NewRequest("PROPFIND", "/dav/"+folder.ID+"/Biblioteca/GBA/Celeste.gba", nil)
+	reqFileProp.Header.Set("Depth", "0")
+	recFileProp := httptest.NewRecorder()
+	handler.ServeHTTP(recFileProp, reqFileProp)
+	if recFileProp.Code != http.StatusMultiStatus || !strings.Contains(recFileProp.Body.String(), "Celeste.gba") {
+		t.Fatalf("PROPFIND do arquivo virtual falhou: %d %s", recFileProp.Code, recFileProp.Body.String())
+	}
+
+	// 4) GET com Range no WebDAV deve fazer streaming direto da nuvem (HTTP 206) sem existir no disco local
+	reqGet := httptest.NewRequest(http.MethodGet, "/dav/"+folder.ID+"/Biblioteca/GBA/Celeste.gba", nil)
+	reqGet.Header.Set("Range", "bytes=0-63")
+	recGet := httptest.NewRecorder()
+	handler.ServeHTTP(recGet, reqGet)
+	if recGet.Code != http.StatusPartialContent {
+		t.Fatalf("GET Range WebDAV nuvem falhou: %d %s", recGet.Code, recGet.Body.String())
+	}
+	if !bytes.Equal(recGet.Body.Bytes(), romData[:64]) {
+		t.Fatalf("payload do WebDAV nuvem diverge do esperado")
+	}
+	if fakeCloud.downloads.Load() == 0 {
+		t.Fatal("esperava ao menos 1 leitura na nuvem para arquivo WebDAV cloud-only")
+	}
+}

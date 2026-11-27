@@ -502,7 +502,7 @@ class DriveApiClient(
             }
         }
 
-        val chunkBuf = ByteArray(CHUNK_SIZE)
+        val chunkBuf = ByteArray(minOf(CHUNK_SIZE.toLong(), sizeBytes).toInt().coerceAtLeast(1))
         var offset = 0L
         var finalObj: JSONObject? = null
         while (offset < sizeBytes) {

@@ -16,9 +16,49 @@ send_notification() {
     return 0
   fi
 
+  local cooldown_sec="${NUVEM_NOTIFY_COOLDOWN_SEC:-1800}"
+  local state_dir="${NUVEM_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}}"
+  local notify_state_file="$state_dir/nuvem-last-notify.json"
+
+  if [[ "$cooldown_sec" =~ ^[0-9]+$ ]] && (( cooldown_sec > 0 )) && command -v python3 >/dev/null 2>&1; then
+    local should_send
+    should_send="$(python3 - "$notify_state_file" "$title" "$body" "$cooldown_sec" <<'PY'
+import json, os, sys, time
+
+state_file, title, body, cooldown_raw = sys.argv[1:5]
+cooldown = int(cooldown_raw)
+now = int(time.time())
+key = f"{title}\n{body}"
+
+try:
+    with open(state_file, encoding="utf-8") as fh:
+        data = json.load(fh)
+except Exception:
+    data = {}
+
+if data.get("key") == key and (now - int(data.get("ts", 0))) < cooldown:
+    print("0")
+    sys.exit(0)
+
+os.makedirs(os.path.dirname(os.path.abspath(state_file)), exist_ok=True)
+with open(state_file, "w", encoding="utf-8") as fh:
+    json.dump({"key": key, "ts": now}, fh)
+print("1")
+PY
+)"
+    if [[ "$should_send" != "1" ]]; then
+      return 0
+    fi
+  fi
+
   if command -v notify-send >/dev/null 2>&1; then
     notify-send -u "$urgency" -a "DriveSync" "$title" "$body" >/dev/null 2>&1 || true
   fi
+}
+
+clear_notification_cooldown() {
+  local state_dir="${NUVEM_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}}"
+  rm -f "$state_dir/nuvem-last-notify.json" 2>/dev/null || true
 }
 
 require_commands() {

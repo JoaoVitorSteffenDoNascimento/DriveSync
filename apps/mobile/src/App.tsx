@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import {
   Activity,
@@ -48,11 +48,26 @@ import {
   type MobileSettings,
   type MobileSnapshot,
 } from './native/driveSyncNative';
-import { MobileAuthSheet } from './components/MobileAuthSheet';
-import { MobileConnectSheet } from './components/MobileConnectSheet';
-import { MobileFolderBrowserSheet } from './components/MobileFolderBrowserSheet';
-import { MobileFolderSettingsSheet } from './components/MobileFolderSettingsSheet';
-import { MobileShareSheet } from './components/MobileShareSheet';
+// Lazy loading dos modais para reduzir bundle inicial e RAM no WebView Android
+const MobileAuthSheet = lazy(() =>
+  import('./components/MobileAuthSheet').then((m) => ({ default: m.MobileAuthSheet })),
+);
+const MobileConnectSheet = lazy(() =>
+  import('./components/MobileConnectSheet').then((m) => ({ default: m.MobileConnectSheet })),
+);
+const MobileFolderBrowserSheet = lazy(() =>
+  import('./components/MobileFolderBrowserSheet').then((m) => ({
+    default: m.MobileFolderBrowserSheet,
+  })),
+);
+const MobileFolderSettingsSheet = lazy(() =>
+  import('./components/MobileFolderSettingsSheet').then((m) => ({
+    default: m.MobileFolderSettingsSheet,
+  })),
+);
+const MobileShareSheet = lazy(() =>
+  import('./components/MobileShareSheet').then((m) => ({ default: m.MobileShareSheet })),
+);
 
 type Tab = 'folders' | 'people' | 'activity' | 'settings';
 type ActivitySubTab = 'recent' | 'blocked_4gb' | 'blocked_sender';
@@ -731,49 +746,51 @@ export const MobileApp: React.FC<{ bridge?: DriveSyncNativePlugin }> = ({
         </button>
       </nav>
 
-      {showAuthModal && (
-        <MobileAuthSheet
-          bridge={bridge}
-          hasClient={snap.account.hasCustomOAuthClient}
-          onClose={() => setShowAuthModal(false)}
-          onUpdated={refresh}
-        />
-      )}
+      <Suspense fallback={null}>
+        {showAuthModal && (
+          <MobileAuthSheet
+            bridge={bridge}
+            hasClient={snap.account.hasCustomOAuthClient}
+            onClose={() => setShowAuthModal(false)}
+            onUpdated={refresh}
+          />
+        )}
 
-      {showWizard && (
-        <MobileConnectSheet
-          bridge={bridge}
-          defaultOnRemoteDelete={snap.settings.defaultOnRemoteDelete}
-          onClose={() => setShowWizard(false)}
-          onCreated={refresh}
-        />
-      )}
+        {showWizard && (
+          <MobileConnectSheet
+            bridge={bridge}
+            defaultOnRemoteDelete={snap.settings.defaultOnRemoteDelete}
+            onClose={() => setShowWizard(false)}
+            onCreated={refresh}
+          />
+        )}
 
-      {shareFolder && (
-        <MobileShareSheet
-          bridge={bridge}
-          folder={shareFolder}
-          onClose={() => setShareFolder(null)}
-        />
-      )}
+        {shareFolder && (
+          <MobileShareSheet
+            bridge={bridge}
+            folder={shareFolder}
+            onClose={() => setShareFolder(null)}
+          />
+        )}
 
-      {browserFolder && (
-        <MobileFolderBrowserSheet
-          bridge={bridge}
-          folder={browserFolder}
-          onClose={() => setBrowserFolder(null)}
-          onRefresh={refresh}
-        />
-      )}
+        {browserFolder && (
+          <MobileFolderBrowserSheet
+            bridge={bridge}
+            folder={browserFolder}
+            onClose={() => setBrowserFolder(null)}
+            onRefresh={refresh}
+          />
+        )}
 
-      {settingsFolder && (
-        <MobileFolderSettingsSheet
-          bridge={bridge}
-          folder={settingsFolder}
-          onClose={() => setSettingsFolder(null)}
-          onSaved={refresh}
-        />
-      )}
+        {settingsFolder && (
+          <MobileFolderSettingsSheet
+            bridge={bridge}
+            folder={settingsFolder}
+            onClose={() => setSettingsFolder(null)}
+            onSaved={refresh}
+          />
+        )}
+      </Suspense>
     </div>
   );
 };

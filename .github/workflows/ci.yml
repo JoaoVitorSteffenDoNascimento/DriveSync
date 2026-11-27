@@ -43,6 +43,9 @@ jobs:
       - name: Typecheck all workspaces
         run: npm run typecheck
 
+      - name: Run Go static checks (go vet)
+        run: cd apps/engine && go vet ./...
+
       - name: Run unit and integration tests
         run: npm test
 

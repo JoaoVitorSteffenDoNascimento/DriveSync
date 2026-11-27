@@ -168,7 +168,7 @@ func TestAPIAuthFoldersAndSettingsCap4GB(t *testing.T) {
 
 	// Gera código de convite e testa resolução tanto por código curto quanto por código completo DS1
 	md := &apiMockDrive{}
-	srv.driveFactory = func(context.Context) (drive.API, error) { return md, nil }
+	srv.SetDriveFactory(func(context.Context) (drive.API, error) { return md, nil })
 
 	reqInv := httptest.NewRequest(http.MethodPost, "/api/folders/"+createdFolder.ID+"/invite", nil)
 	reqInv.Header.Set("X-DriveSync-Token", "segredo-local")
@@ -285,7 +285,7 @@ func TestSyncDiscoveredSmartFolderResolution(t *testing.T) {
 	auth := drive.NewAuthManager(store, tmp)
 	sy := syncer.New(store, md, nil)
 	srv := NewServer("segredo-local", store, auth, sy, nil, nil)
-	srv.driveFactory = func(context.Context) (drive.API, error) { return md, nil }
+	srv.SetDriveFactory(func(context.Context) (drive.API, error) { return md, nil })
 	handler := srv.Handler()
 
 	// 1) Usuário já tem ".../Teste" e escolheu exatamente ".../Teste" -> NÃO pode criar ".../Teste/Teste"
@@ -362,4 +362,33 @@ func TestSyncDiscoveredSmartFolderResolution(t *testing.T) {
 
 	// Aguarda goroutines assíncronas de sync inicial antes de fechar store no defer
 	time.Sleep(30 * time.Millisecond)
+}
+
+func TestIsAllowedWSOriginStrictHostCheck(t *testing.T) {
+	allowed := []string{
+		"",
+		"null",
+		"file://",
+		"http://localhost:5173",
+		"http://127.0.0.1:47831",
+		"https://localhost",
+		"capacitor://localhost",
+	}
+	for _, origin := range allowed {
+		if !isAllowedWSOrigin(origin) {
+			t.Fatalf("esperava origem permitida: %q", origin)
+		}
+	}
+
+	denied := []string{
+		"http://localhost.evil.com",
+		"https://127.0.0.1.attacker.test",
+		"https://evil.com",
+		"javascript:alert(1)",
+	}
+	for _, origin := range denied {
+		if isAllowedWSOrigin(origin) {
+			t.Fatalf("esperava origem bloqueada: %q", origin)
+		}
+	}
 }

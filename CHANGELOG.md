@@ -2,6 +2,36 @@
 
 Todas as alterações relevantes do **DriveSync** são documentadas neste arquivo seguindo os padrões [Keep a Changelog](https://keepachangelog.com/pt-BR/1.0.0/) e [Semantic Versioning 2.0.0](https://semver.org/lang/pt-BR/).
 
+## [0.8.0] - 2026-11-27
+
+### Adicionado
+- **App Nativo Linux em GTK3 + Bandeja C ultra-leve (`apps/native-linux/`)**:
+  - Interface nativa leve (`drivesync_ui.py` + `panels_extended.py` + `graph_canvas.py`) e ícone de bandeja em C (`tray.c` / `drivesync-tray`), mantendo o uso de memória real bem abaixo das metas (~98 MiB PSS janela aberta, ~34 MiB bandeja, ~22 MiB daemon puro).
+- **Hub Multi-Nuvem & Serviços Externos (`ServicesPage` + `internal/services/` + `internal/github/`)**:
+  - Integração com GitHub (repositórios, push/pull, branches), GitLab, S3/R2/MinIO/B2 (Assinatura SigV4 nativa), WebDAV/Nextcloud, Dropbox, OneDrive, Rclone e Webhooks configuráveis com teste em tempo real e proteção de segredos.
+- **Streaming de Rede, WebDAV em Nuvem & Modo Gamer Live (`StreamPage` + `internal/netstream/` + `internal/gamer/`)**:
+  - Servidor HTTP Byte-Range + WebDAV somente leitura com fallback transparente para arquivos existentes apenas no Google Drive (`PROPFIND` + `GET Range`), cache híbrido L1 RAM (4–16 MiB) + L2 Disco LRU, coalescência Singleflight multi-jogador, Read-Ahead preditivo, Prefetch paralelo de cabeçalho, `sendfile(2)` zero-copy, `TCP_NODELAY`, links temporários com QR Code SVG e lançador seguro de emuladores (`mGBA`, `PCSX2`, `Dolphin`, `DuckStation`, `PPSSPP`, `RetroArch`, `MPV`).
+  - Modo **Biblioteca Grande (até 32 GiB por pasta)** opcional (preservando a trava padrão de 4 GiB nas demais pastas), perfis de jogadores com saves isolados (`Saves/<jogador>/` + link `Saves/ATIVO`), snapshots datados com backup automático `pre-restore`, gerador de **Kit Pendrive Portátil (sem admin/root)**, catálogo de jogos gratuitos/open-source + emuladores oficiais e vinculação automática da pasta remota no Google Drive.
+- **Baixa Latência na Sincronização com a Nuvem (`internal/drive/` + `internal/syncer/` + `internal/presence/`)**:
+  - Delta Check via Google Drive Changes API (evita `ListTree` completo quando nada mudou), `ListTree` paralelo (HTTP/2 compartilhado), cache TTL de diretórios (`EnsurePath`), transferências paralelas, heartbeat de presença deduplicado, debounce do watcher reduzido (4s → 1,2s) e intervalo de polling configurável a partir de 5s.
+- **Central de Ferramentas, Diagnóstico e Produtividade (`ToolsPage` + `CommandPalette` + `internal/tools/`)**:
+  - Busca global, analisador de espaço, detector de duplicatas, editor de `.drivesyncignore`, verificador de integridade, tags, Cofre Criptografado AES-256-GCM (`.dsvault`), Modo Jogo, Perfis de Memória (`ultra_light` / `balanced`), compactação `VACUUM` do SQLite, backup/exportação de configuração e paleta de comandos (`Ctrl+K`).
+- **Suporte macOS (Apple Silicon & Intel) e Sistema Visual (`DESIGN.md` / `PRODUCT.md` / `docs/`)**:
+  - Scripts de cross-build e instalação local macOS (`packaging/macos/`, `install-local-macos.sh`, `build-engine.sh macos`) e site institucional atualizado com downloads para Windows, Linux, macOS e Android.
+- **Painel gráfico interativo de Branches & Commits (estilo Luna Modeler / PostgreSQL ERD)**:
+  - Nova aba **Grafo & Branches** (e atalho direto nos cards das pastas) com canvas arrastável, curvas Bezier / ortogonais / retas, zoom, auto-layout, barra de abas inferior por pasta e painel lateral direito (**Detalhes do Diagrama**) com paletas de cores para fundo, linhas e branches.
+  - Detecção automática de projetos (`Node.js / TypeScript`, `Go`, `Python`, `Rust`, `Java / Kotlin`, `.NET / C#`, `PHP`, `C/C++`, `Web/Docker`) com selo `PROJ` nos commits de código.
+  - Branch e pasta pessoal automática por usuário em pastas compartilhadas (`<Pasta> - Pessoal (<Usuário>)`), com proteção de autoria no backend Go (somente o dono altera sua branch pessoal).
+  - Sistema de Merge Requests colaborativos com votação livre de conflitos na nuvem (`.drivesync/merge-votes/`): aceite entre 2 pessoas cria branch conjunta (ex.: `João + Luiz`), subir para `main` em pastas compartilhadas exige pelo menos **3 votos únicos** por conta Google, e a pasta pessoal nunca é desfeita (permanece sincronizada com `main`).
+
+### Corrigido
+- **Detecção de atualização local no Linux (`apps/desktop/electron/main.ts` e `install-local-linux.sh`)**:
+  - `getInstalledAppVersion()` agora lê a versão real do `package.json` do DriveSync em vez de depender de `app.getVersion()` (que em execuções Linux via `electron /caminho/para/app` podia retornar a versão do runtime Electron, ex.: `44.x`, fazendo o app achar que já estava sempre na versão mais recente).
+  - Adicionado `cache: 'no-store'` na consulta ao GitHub Releases, detecção de versão mais nova no repositório local Linux e encerramento limpo da instância anterior antes de sobrescrever binários em `install-local-linux.sh`.
+- **Notificação repetitiva `--max-delete` e hardening de segurança**:
+  - Cooldown/deduplicação de notificações em `scripts/_common.sh` e `scripts/run-bisync.sh`.
+  - Bloqueio de Path Traversal em nomes remotos do Drive, validação estrita de URLs oficiais de update no GitHub, `sandbox: true` no Electron, passagem do token da API local via `DRIVESYNC_TOKEN` (sem expor em `ps aux`), comparação de token em tempo constante, restrição de `Origin` no WebSocket, PKCE sempre ativo e permissão `0600` no SQLite local.
+
 ## [0.6.0] - 2026-11-18
 
 ### Adicionado

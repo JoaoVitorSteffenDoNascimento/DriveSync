@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -11,6 +14,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
+	"sync"
 	"syscall"
 	"time"
 
@@ -18,13 +23,66 @@ import (
 	"github.com/brendha/drivesync/engine/internal/config"
 	"github.com/brendha/drivesync/engine/internal/db"
 	"github.com/brendha/drivesync/engine/internal/drive"
+	"github.com/brendha/drivesync/engine/internal/gamer"
+	ghpkg "github.com/brendha/drivesync/engine/internal/github"
+	"github.com/brendha/drivesync/engine/internal/netstream"
+	"github.com/brendha/drivesync/engine/internal/services"
 	"github.com/brendha/drivesync/engine/internal/syncer"
+	"github.com/brendha/drivesync/engine/internal/tools"
 	"github.com/brendha/drivesync/engine/internal/watcher"
 )
 
+type daemonStateFile struct {
+	PID       int    `json:"pid"`
+	Port      int    `json:"port"`
+	Token     string `json:"token"`
+	Version   string `json:"version"`
+	StartedAt string `json:"startedAt"`
+}
+
+func randomHexToken(bytesLen int) string {
+	b := make([]byte, bytesLen)
+	if _, err := rand.Read(b); err != nil {
+		return fmt.Sprintf("ds-%d", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(b)
+}
+
+func writeDaemonState(path string, st daemonStateFile) {
+	raw, err := json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		return
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		return
+	}
+	_ = os.Rename(tmp, path)
+}
+
+func cleanupDaemonState(path string, expectedPID int) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var st daemonStateFile
+	if json.Unmarshal(raw, &st) == nil && st.PID == expectedPID {
+		_ = os.Remove(path)
+	}
+}
+
 func main() {
+	// Limite suave de RAM padrão para manter o daemon ultra-leve em máquinas com pouca memória
+	if os.Getenv("GOMEMLIMIT") == "" {
+		debug.SetMemoryLimit(48 << 20) // 48 MiB
+	}
+	if os.Getenv("GOGC") == "" {
+		debug.SetGCPercent(30)
+	}
+
 	portFlag := flag.Int("port", 47831, "Porta HTTP local (0 = aleatória)")
 	tokenFlag := flag.String("token", "", "Token de autenticação local (opcional)")
+	autoTokenFlag := flag.Bool("auto-token", false, "Gera token aleatório automaticamente se nenhum for informado")
 	dataDirFlag := flag.String("data-dir", "", "Diretório de dados (opcional)")
 	showVersion := flag.Bool("version", false, "Exibe versão e encerra")
 	flag.Parse()
@@ -42,17 +100,67 @@ func main() {
 		log.Fatalf("erro ao inicializar diretório de dados: %v", err)
 	}
 
-	store, err := db.Open(filepath.Join(dataDir, "drivesync.db"))
+	startTime := time.Now()
+	dbPath := filepath.Join(dataDir, "drivesync.db")
+	store, err := db.Open(dbPath)
 	if err != nil {
 		log.Fatalf("erro ao abrir SQLite: %v", err)
 	}
 	defer store.Close()
 
+	initialSettings, _ := store.GetSettings()
+	if initialSettings.MemoryProfile != "" {
+		tools.ApplyMemoryProfile(initialSettings.MemoryProfile)
+	}
+
 	authMgr := drive.NewAuthManager(store, dataDir)
+	servicesMgr := services.NewManager(store, dataDir)
+
+	// Cliente Google Drive compartilhado entre syncer e netstream:
+	// mantém pool HTTP/2 + TLS aquecido (0 ms de handshake extra por bloco/jogador).
+	var (
+		sharedDriveMu  sync.RWMutex
+		sharedDriveCli *drive.GoogleDriveClient
+	)
+	getSharedDriveClient := func(ctx context.Context) (*drive.GoogleDriveClient, error) {
+		sharedDriveMu.RLock()
+		cli := sharedDriveCli
+		sharedDriveMu.RUnlock()
+		if cli != nil {
+			return cli, nil
+		}
+		ts, _, err := authMgr.TokenSource(ctx)
+		if err != nil {
+			return nil, err
+		}
+		fresh := drive.NewGoogleDriveClient(ts)
+		sharedDriveMu.Lock()
+		if sharedDriveCli == nil {
+			sharedDriveCli = fresh
+		}
+		cli = sharedDriveCli
+		sharedDriveMu.Unlock()
+		return cli, nil
+	}
+
+	streamSrv, streamErr := netstream.NewServer(store, dataDir, func(ctx context.Context) (netstream.CloudRangeReader, error) {
+		return getSharedDriveClient(ctx)
+	})
+	if streamErr != nil {
+		log.Printf("aviso: não foi possível inicializar servidor de streaming: %v", streamErr)
+	} else {
+		defer streamSrv.Stop()
+		streamSrv.SetRAMCacheProfile(initialSettings.MemoryProfile)
+		if initialSettings.StreamPort > 0 {
+			if _, startErr := streamSrv.Start(initialSettings.StreamPort, initialSettings.StreamBindLAN, initialSettings.StreamPin, initialSettings.StreamCacheMaxMB); startErr != nil {
+				log.Printf("aviso: falha ao auto-iniciar streaming na porta %d: %v", initialSettings.StreamPort, startErr)
+			}
+		}
+	}
 
 	var initialAPI drive.API
-	if ts, _, err := authMgr.TokenSource(context.Background()); err == nil {
-		initialAPI = drive.NewGoogleDriveClient(ts)
+	if cli, err := getSharedDriveClient(context.Background()); err == nil {
+		initialAPI = cli
 	}
 
 	var apiSrv *api.Server
@@ -60,12 +168,23 @@ func main() {
 		if apiSrv != nil {
 			apiSrv.Broadcast(evType, payload)
 		}
+		if evType == "folder_runtime" {
+			if rt, ok := payload.(config.FolderRuntimeState); ok && rt.Status == "error" && rt.Message != "" {
+				servicesMgr.NotifyAsync("error", "DriveSync — Erro na sincronização", rt.Message)
+			}
+		}
 	})
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	fw, err := watcher.New(4*time.Second, func(folderID string) {
+	// Debounce rápido de 1,2s para reduzir o delay de envio de saves e arquivos para a nuvem
+	fw, err := watcher.New(1200*time.Millisecond, func(folderID string) {
+		if st, err := store.GetSettings(); err == nil {
+			if st.GameMode || tools.IsQuietHoursActive(st, time.Now()) {
+				return
+			}
+		}
 		_ = sy.SyncFolder(ctx, folderID)
 		if apiSrv != nil {
 			apiSrv.Broadcast("snapshot_dirty", map[string]bool{"dirty": true})
@@ -83,37 +202,66 @@ func main() {
 
 	refreshDrive := func() {
 		if ts, _, err := authMgr.TokenSource(context.Background()); err == nil {
-			sy.SetDriveAPI(drive.NewGoogleDriveClient(ts))
+			fresh := drive.NewGoogleDriveClient(ts)
+			sharedDriveMu.Lock()
+			sharedDriveCli = fresh
+			sharedDriveMu.Unlock()
+			sy.SetDriveAPI(fresh)
 		} else {
+			sharedDriveMu.Lock()
+			sharedDriveCli = nil
+			sharedDriveMu.Unlock()
 			sy.SetDriveAPI(nil)
 		}
 	}
 
-	apiSrv = api.NewServer(*tokenFlag, store, authMgr, sy, fw, refreshDrive)
+	effectiveToken := *tokenFlag
+	if effectiveToken == "" {
+		effectiveToken = os.Getenv("DRIVESYNC_TOKEN")
+	}
+	if effectiveToken == "" && *autoTokenFlag {
+		effectiveToken = randomHexToken(24)
+	}
+	apiSrv = api.NewServer(effectiveToken, store, authMgr, sy, fw, refreshDrive)
+	apiSrv.SetGitHubManager(ghpkg.NewManager(store, dataDir))
+	apiSrv.SetServicesManager(servicesMgr)
+	apiSrv.SetGamerManager(gamer.NewManager(store, dataDir))
+	if streamSrv != nil {
+		apiSrv.SetStreamServer(streamSrv)
+	}
+	apiSrv.SetDiagnosticsMeta(dbPath, startTime)
 
-	// Loop periódico de sincronização (checa mudanças remotas no Drive / Drive Master)
+	// Loop periódico de sincronização (usa Delta Check leve via Changes API para checar rápido com baixo delay)
 	go func() {
-		// Dispara uma primeira rodada breve após subir
+		// Dispara uma primeira rodada breve após subir (respeitando GameMode e QuietHours)
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(3 * time.Second):
-			sy.SyncAll(ctx)
-			apiSrv.Broadcast("snapshot_dirty", map[string]bool{"dirty": true})
+		case <-time.After(2 * time.Second):
+			st, _ := store.GetSettings()
+			if !st.GameMode && !tools.IsQuietHoursActive(st, time.Now()) {
+				sy.SyncAll(ctx)
+				apiSrv.Broadcast("snapshot_dirty", map[string]bool{"dirty": true})
+			}
 		}
 
 		for {
 			st, _ := store.GetSettings()
 			interval := time.Duration(st.PollIntervalSeconds) * time.Second
-			if interval < 15*time.Second {
-				interval = 45 * time.Second
+			if interval < 5*time.Second {
+				interval = 15 * time.Second
 			}
 			select {
 			case <-ctx.Done():
 				return
 			case <-time.After(interval):
-				sy.SyncAll(ctx)
-				apiSrv.Broadcast("snapshot_dirty", map[string]bool{"dirty": true})
+				stNow, _ := store.GetSettings()
+				if stNow.GameMode || tools.IsQuietHoursActive(stNow, time.Now()) {
+					continue
+				}
+				if sy.SyncAllSmart(ctx) {
+					apiSrv.Broadcast("snapshot_dirty", map[string]bool{"dirty": true})
+				}
 			}
 		}
 	}()
@@ -123,9 +271,23 @@ func main() {
 		log.Fatalf("erro ao escutar em 127.0.0.1:%d: %v", *portFlag, err)
 	}
 	actualPort := ln.Addr().(*net.TCPAddr).Port
+	statePath := filepath.Join(dataDir, "daemon.json")
+	writeDaemonState(statePath, daemonStateFile{
+		PID:       os.Getpid(),
+		Port:      actualPort,
+		Token:     effectiveToken,
+		Version:   config.AppVersion,
+		StartedAt: time.Now().Format(time.RFC3339),
+	})
+	defer cleanupDaemonState(statePath, os.Getpid())
+
 	fmt.Printf("DRIVESYNCD_READY port=%d\n", actualPort)
 
-	httpSrv := &http.Server{Handler: apiSrv.Handler()}
+	httpSrv := &http.Server{
+		Handler:           apiSrv.Handler(),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
 	go func() {
 		<-ctx.Done()
 		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

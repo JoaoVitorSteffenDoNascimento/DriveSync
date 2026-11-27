@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import { FolderOpen, Trash2, X } from 'lucide-react';
-import type {
-  LocalDeletePolicy,
-  RemoteDeletePolicy,
-  SyncDirection,
-  SyncFolderConfig,
+import {
+  LARGE_LIBRARY_MAX_UPLOAD_BYTES,
+  type LocalDeletePolicy,
+  type RemoteDeletePolicy,
+  type SyncDirection,
+  type SyncFolderConfig,
 } from '@drivesync/shared';
 import type { DaemonClient } from '../api/daemonClient';
 
@@ -26,6 +27,7 @@ export const FolderSettingsModal: React.FC<Props> = ({
   const [direction, setDirection] = useState<SyncDirection>(folder.direction);
   const [onRemoteDelete, setOnRemoteDelete] = useState<RemoteDeletePolicy>(folder.onRemoteDelete);
   const [onLocalDelete, setOnLocalDelete] = useState<LocalDeletePolicy>(folder.onLocalDelete);
+  const [allowLargeFiles, setAllowLargeFiles] = useState<boolean>(Boolean(folder.allowLargeFiles));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -40,6 +42,8 @@ export const FolderSettingsModal: React.FC<Props> = ({
         direction,
         onRemoteDelete,
         onLocalDelete,
+        allowLargeFiles,
+        maxFileBytes: allowLargeFiles ? LARGE_LIBRARY_MAX_UPLOAD_BYTES : undefined,
       });
       await onSaved();
       onClose();
@@ -144,6 +148,26 @@ export const FolderSettingsModal: React.FC<Props> = ({
             </select>
           </div>
         )}
+
+        <div className="panel-inset" style={{ marginBottom: 14 }}>
+          <label className="checkbox-row" htmlFor="folder-allow-large-files">
+            <input
+              id="folder-allow-large-files"
+              type="checkbox"
+              checked={allowLargeFiles}
+              onChange={(e) => setAllowLargeFiles(e.target.checked)}
+            />
+            <span>
+              <strong>
+                Modo Biblioteca Grande (permitir arquivos de até 32 GB e imagens .iso/.chd/.7z)
+              </strong>
+              <span className="checkbox-hint tabular-nums">
+                Padrão seguro: limite de 4 GB por arquivo. Quando ativado, habilita upload
+                resumível de até 32 GB por arquivo nesta pasta.
+              </span>
+            </span>
+          </label>
+        </div>
 
         <div className="row-inline" style={{ justifyContent: 'space-between', marginTop: 18 }}>
           <button

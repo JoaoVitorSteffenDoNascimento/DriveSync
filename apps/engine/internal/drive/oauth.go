@@ -352,21 +352,17 @@ func (a *AuthManager) StartPKCE(ctx context.Context) (*PKCEFlow, error) {
 		Scopes:       []string{driveScope},
 	}
 
-	var verifier string
-	var opts []oauth2.AuthCodeOption
-	opts = append(opts, oauth2.AccessTypeOffline)
-	if clientSecret == "" {
-		verifier, err = randomURLSafe(48)
-		if err != nil {
-			_ = ln.Close()
-			return nil, err
-		}
-		sum := sha256.Sum256([]byte(verifier))
-		challenge := base64.RawURLEncoding.EncodeToString(sum[:])
-		opts = append(opts,
-			oauth2.SetAuthURLParam("code_challenge", challenge),
-			oauth2.SetAuthURLParam("code_challenge_method", "S256"),
-		)
+	verifier, err := randomURLSafe(48)
+	if err != nil {
+		_ = ln.Close()
+		return nil, err
+	}
+	sum := sha256.Sum256([]byte(verifier))
+	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
+	opts := []oauth2.AuthCodeOption{
+		oauth2.AccessTypeOffline,
+		oauth2.SetAuthURLParam("code_challenge", challenge),
+		oauth2.SetAuthURLParam("code_challenge_method", "S256"),
 	}
 
 	googleAuthURL := oauthCfg.AuthCodeURL(state, opts...)

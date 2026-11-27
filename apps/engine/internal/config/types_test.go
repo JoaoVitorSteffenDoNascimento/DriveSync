@@ -58,3 +58,42 @@ func TestIsSenderAllowed(t *testing.T) {
 		t.Fatal("esperava outro@gmail.com bloqueado na allowlist")
 	}
 }
+
+func TestEffectiveFolderMaxBytesAndLargeMediaFilter(t *testing.T) {
+	st := AppSettings{MaxUploadBytes: 2 * 1024 * 1024 * 1024}
+
+	normal := SyncFolderConfig{AllowLargeFiles: false}
+	if got := EffectiveFolderMaxBytes(normal, st); got != 2*1024*1024*1024 {
+		t.Fatalf("pasta normal deveria respeitar settings (2 GiB), obtido %d", got)
+	}
+
+	stOver := AppSettings{MaxUploadBytes: 10 * 1024 * 1024 * 1024}
+	if got := EffectiveFolderMaxBytes(normal, stOver); got != MaxUploadBytes {
+		t.Fatalf("pasta normal nunca pode passar de 4 GiB, obtido %d", got)
+	}
+
+	largeDefault := SyncFolderConfig{AllowLargeFiles: true}
+	if got := EffectiveFolderMaxBytes(largeDefault, st); got != LargeLibraryMaxUploadBytes {
+		t.Fatalf("pasta grande sem MaxFileBytes deveria usar 32 GiB, obtido %d", got)
+	}
+
+	largeCustom := SyncFolderConfig{AllowLargeFiles: true, MaxFileBytes: 12 * 1024 * 1024 * 1024}
+	if got := EffectiveFolderMaxBytes(largeCustom, st); got != 12*1024*1024*1024 {
+		t.Fatalf("pasta grande com 12 GiB deveria usar 12 GiB, obtido %d", got)
+	}
+
+	largeCap := SyncFolderConfig{AllowLargeFiles: true, MaxFileBytes: 100 * 1024 * 1024 * 1024}
+	if got := EffectiveFolderMaxBytes(largeCap, st); got != LargeLibraryMaxUploadBytes {
+		t.Fatalf("pasta grande acima de 32 GiB deve travar em 32 GiB, obtido %d", got)
+	}
+
+	if ShouldIgnoreForFolder("Biblioteca/jogo.iso", true) {
+		t.Fatal("ShouldIgnoreForFolder deveria permitir .iso quando allowLargeMedia=true")
+	}
+	if !ShouldIgnoreForFolder("Biblioteca/jogo.iso", false) {
+		t.Fatal("ShouldIgnoreForFolder deveria ignorar .iso quando allowLargeMedia=false")
+	}
+	if !ShouldIgnoreForFolder("node_modules/pkg/jogo.iso", true) {
+		t.Fatal("ShouldIgnoreForFolder deveria continuar ignorando node_modules mesmo com allowLargeMedia=true")
+	}
+}

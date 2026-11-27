@@ -1,5 +1,5 @@
 /** Versão oficial sincronizada em todo o monorepo (SemVer 2.0.0). */
-export const APP_VERSION = '0.6.0';
+export const APP_VERSION = '0.8.0';
 
 /** Repositório e endpoints oficiais para verificação e download de atualizações. */
 export const GITHUB_REPO_OWNER = 'JoaoVitorSteffenDoNascimento';
@@ -25,10 +25,16 @@ export function computeAndroidVersionCode(version: string = APP_VERSION): number
 }
 
 /**
- * Limite rígido de 4 GiB (4.294.967.296 bytes) por arquivo enviado no upload.
+ * Limite rígido de 4 GiB (4.294.967.296 bytes) por arquivo enviado no upload padrão.
  * Corresponde ao "4,00 GB" reportado pelo explorador de arquivos do Windows.
  */
 export const MAX_UPLOAD_BYTES = 4 * 1024 * 1024 * 1024;
+
+/**
+ * Limite expandido de 32 GiB (34.359.738.368 bytes) por arquivo para pastas
+ * com Modo Biblioteca Grande / Modo Gamer Live habilitado (upload resumível em chunks de 4 MiB).
+ */
+export const LARGE_LIBRARY_MAX_UPLOAD_BYTES = 32 * 1024 * 1024 * 1024;
 
 /** Nome do diretório interno de controle de dispositivos no Google Drive. */
 export const CONTROL_DIR_NAME = '.drivesync';

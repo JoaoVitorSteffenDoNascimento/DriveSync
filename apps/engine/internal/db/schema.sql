@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS synced_files (
 );
 
 CREATE INDEX IF NOT EXISTS idx_synced_files_remote_id ON synced_files(folder_id, remote_file_id);
+CREATE INDEX IF NOT EXISTS idx_synced_files_folder_flags ON synced_files(folder_id, deleted_on_remote, ignored_local_delete);
 
 CREATE TABLE IF NOT EXISTS known_senders (
     folder_id TEXT NOT NULL,
@@ -74,10 +75,63 @@ CREATE TABLE IF NOT EXISTS activity_log (
     created_at TEXT NOT NULL
 );
 
+CREATE INDEX IF NOT EXISTS idx_activity_log_folder ON activity_log(folder_id, id DESC);
+
 CREATE TABLE IF NOT EXISTS devices (
     folder_id TEXT NOT NULL,
     device_id TEXT NOT NULL,
     payload_json TEXT NOT NULL,
     last_seen_at TEXT NOT NULL,
     PRIMARY KEY (folder_id, device_id)
+);
+
+CREATE TABLE IF NOT EXISTS folder_branches (
+    folder_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    head_commit_id TEXT NOT NULL DEFAULT '',
+    base_branch TEXT NOT NULL DEFAULT '',
+    created_by TEXT NOT NULL DEFAULT '',
+    device_id TEXT NOT NULL DEFAULT '',
+    device_name TEXT NOT NULL DEFAULT '',
+    is_conflict INTEGER NOT NULL DEFAULT 0,
+    meta_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (folder_id, name)
+);
+
+CREATE TABLE IF NOT EXISTS folder_commits (
+    id TEXT PRIMARY KEY,
+    folder_id TEXT NOT NULL,
+    branch TEXT NOT NULL,
+    parent_id TEXT NOT NULL DEFAULT '',
+    message TEXT NOT NULL,
+    author_email TEXT NOT NULL DEFAULT '',
+    author_name TEXT NOT NULL DEFAULT '',
+    device_id TEXT NOT NULL DEFAULT '',
+    device_name TEXT NOT NULL DEFAULT '',
+    changes_json TEXT NOT NULL DEFAULT '[]',
+    meta_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_folder_commits_branch ON folder_commits(folder_id, branch, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS merge_requests (
+    id TEXT PRIMARY KEY,
+    folder_id TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'open',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_merge_requests_folder ON merge_requests(folder_id, updated_at DESC);
+
+CREATE TABLE IF NOT EXISTS merge_votes (
+    merge_request_id TEXT NOT NULL,
+    voter_email TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    voted_at TEXT NOT NULL,
+    PRIMARY KEY (merge_request_id, voter_email)
 );

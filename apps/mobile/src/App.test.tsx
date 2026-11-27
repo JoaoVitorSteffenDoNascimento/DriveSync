@@ -221,6 +221,16 @@ function findButton(container: HTMLElement, text: string): HTMLButtonElement | u
   );
 }
 
+async function waitForText(container: HTMLElement, text: string, timeoutMs = 2000) {
+  const start = Date.now();
+  while (!container.textContent?.includes(text)) {
+    if (Date.now() - start > timeoutMs) break;
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 25));
+    });
+  }
+}
+
 describe('MobileApp', () => {
   let container: HTMLDivElement;
   let root: Root;
@@ -272,7 +282,7 @@ describe('MobileApp', () => {
     await act(async () => {
       openBtn?.click();
     });
-    await act(async () => {});
+    await waitForText(container, 'contrato.pdf');
     expect(bridge.listFolderContents).toHaveBeenCalledWith({ folderId: 'folder-1', subpath: '' });
     expect(container.textContent).toContain('contrato.pdf');
     expect(container.textContent).toContain('Enviando agora...');
@@ -291,6 +301,7 @@ describe('MobileApp', () => {
     await act(async () => {
       optBtn?.click();
     });
+    await waitForText(container, 'Opções de Drive Master Equipe');
     expect(container.textContent).toContain('Opções de Drive Master Equipe');
     await act(async () => {
       container.querySelector<HTMLButtonElement>('button[aria-label="Fechar"]')?.click();
@@ -365,7 +376,7 @@ describe('MobileApp', () => {
     await act(async () => {
       loginBtn?.click();
     });
-    await act(async () => {});
+    await waitForText(container, 'Conectar com Google Drive');
 
     expect(container.textContent).not.toContain('credentials.json');
     expect(container.textContent).not.toContain('rclone.conf');
