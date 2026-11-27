@@ -12,6 +12,9 @@ import json
 import re
 import shutil
 import subprocess
+import threading
+import urllib.parse
+import urllib.request
 import webbrowser
 from pathlib import Path
 from typing import Any, Callable
@@ -19,8 +22,9 @@ from typing import Any, Callable
 import gi
 
 gi.require_version("Gdk", "3.0")
+gi.require_version("GdkPixbuf", "2.0")
 gi.require_version("Gtk", "3.0")
-from gi.repository import Gdk, Gio, GLib, Gtk, Pango
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
 
 from daemon_client import format_bytes
 from icons import make_icon, make_icon_button, make_svg_image, svg_to_pixbuf
@@ -222,13 +226,31 @@ _PLATFORM_POSTER_PALETTE: list[tuple[str, tuple[str, str, str]]] = [
 ]
 
 
+_COVER_CACHE_DIR = Path.home() / ".cache" / "drivesync" / "game-covers"
+_COVER_INFLIGHT: set[str] = set()
+_COVER_FAILED: set[str] = set()
+_POSTER_W = 160
+_POSTER_H = 236
+
+_KNOWN_OPEN_COVER_URLS: dict[str, str] = {
+    "freedoom": "https://freedoom.github.io/img/freedoom_logo.png",
+    "2048": "https://upload.wikimedia.org/wikipedia/commons/thumb/1/18/2048_logo.svg/512px-2048_logo.svg.png",
+    "craftus": "https://upload.wikimedia.org/wikipedia/commons/thumb/f/fb/Minetest_logo.svg/512px-Minetest_logo.svg.png",
+}
+
+
 def _clean_game_title(name: str, rel_path: str = "") -> str:
-    """Deriva um título limpo de exibição (para jogos de PC usa o nome da pasta do jogo)."""
+    """Deriva um título limpo de exibição (para jogos de PC usa a pasta logo após PC/)."""
     ext = Path(name).suffix.lower()
     if ext == ".exe" and rel_path:
         parts = [p for p in rel_path.replace("\\", "/").split("/") if p]
-        if len(parts) >= 2 and parts[-2].lower() not in ("pc", "windows", "biblioteca", "bin", "binaries", "win64", "win32"):
-            return parts[-2].replace("_", " ").strip()
+        for idx, seg in enumerate(parts):
+            if seg.lower() in ("pc", "windows") and idx + 1 < len(parts) - 1:
+                return re.sub(r"[-_]+", " ", parts[idx + 1]).strip()
+        if len(parts) >= 2 and parts[-2].lower() not in (
+            "pc", "windows", "biblioteca", "gamedata", "bin", "binaries", "win64", "win32",
+        ):
+            return re.sub(r"[-_]+", " ", parts[-2]).strip()
     stem = Path(name).stem
     for suffix in ("-Homebrew", "_Homebrew", "-homebrew", "_homebrew"):
         if stem.endswith(suffix):
@@ -245,74 +267,149 @@ def _poster_palette_for_platform(platform: str) -> tuple[str, str, str]:
     return ("#1E293B", "#3B82F6", "JOGO")
 
 
-def _wrap_svg_title(title: str, max_chars: int = 14) -> list[str]:
-    words = title.split()
-    if not words:
-        return ["Jogo"]
-    lines: list[str] = []
-    cur = ""
-    for w in words:
-        cand = f"{cur} {w}".strip() if cur else w
-        if len(cand) <= max_chars:
-            cur = cand
-        else:
-            if cur:
-                lines.append(cur)
-            cur = w[:max_chars]
-        if len(lines) == 2:
-            break
-    if cur and len(lines) < 2:
-        lines.append(cur)
-    return lines or [title[:max_chars]]
+def _slugify_cover_key(title: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-") or "game"
 
 
-def _render_game_poster_pixbuf(title: str, platform: str, is_cloud_only: bool, local_path: str = "") -> Any:
-    """Carrega capa real (cover.png/jpg) se existir na pasta do jogo, ou gera poster SVG 3:4 estilizado."""
-    if local_path:
-        parent = Path(local_path).parent
-        for cname in ("cover.png", "cover.jpg", "cover.jpeg", "poster.png", "poster.jpg", "folder.jpg"):
-            cand = parent / cname
-            if cand.is_file():
-                try:
-                    from gi.repository import GdkPixbuf
-                    return GdkPixbuf.Pixbuf.new_from_file_at_scale(str(cand), 168, 224, False)
-                except Exception:
-                    pass
+def _load_pixbuf_cover(path: Path) -> Any:
+    try:
+        return GdkPixbuf.Pixbuf.new_from_file_at_scale(str(path), _POSTER_W, _POSTER_H, False)
+    except Exception:
+        return None
 
+
+def _render_svg_rect_pixbuf(svg: str, width: int, height: int) -> Any:
+    try:
+        loader = GdkPixbuf.PixbufLoader.new_with_type("svg")
+        loader.set_size(width, height)
+        loader.write(svg.encode("utf-8"))
+        loader.close()
+        return loader.get_pixbuf()
+    except Exception:
+        return None
+
+
+def _render_fallback_poster_pixbuf(title: str, platform: str) -> Any:
+    """Poster vertical 2:3 limpo (sem título duplicado e sem iniciais gigantes) usado enquanto a capa real carrega."""
     bg_hex, accent_hex, short_plat = _poster_palette_for_platform(platform)
     esc_plat = GLib.markup_escape_text(short_plat)
-    lines = _wrap_svg_title(title, 15)
-    initials = "".join(w[0].upper() for w in title.split()[:2] if w and w[0].isalnum()) or "JG"
-    esc_init = GLib.markup_escape_text(initials)
-    status_txt = "100% Nuvem" if is_cloud_only else "Local + Nuvem"
-    status_bg = "#0284C7" if is_cloud_only else "#15803D"
-
-    title_svg = ""
-    base_y = 176 if len(lines) == 2 else 192
-    for idx, ln in enumerate(lines):
-        esc_ln = GLib.markup_escape_text(ln)
-        title_svg += (
-            f'<text x="14" y="{base_y + idx * 20}" fill="#F8FAFC" '
-            f'font-family="sans-serif" font-size="14.5" font-weight="700">{esc_ln}</text>'
-        )
-
     svg = (
-        '<svg xmlns="http://www.w3.org/2000/svg" width="168" height="224" viewBox="0 0 168 224">'
-        f'<rect width="168" height="224" rx="10" fill="{bg_hex}"/>'
-        f'<rect x="0" y="0" width="168" height="6" fill="{accent_hex}"/>'
-        f'<circle cx="144" cy="54" r="56" fill="{accent_hex}" fill-opacity="0.18"/>'
-        f'<circle cx="24" cy="128" r="42" fill="{accent_hex}" fill-opacity="0.10"/>'
-        f'<text x="84" y="118" text-anchor="middle" fill="#FFFFFF" fill-opacity="0.16" '
-        f'font-family="sans-serif" font-size="58" font-weight="800">{esc_init}</text>'
-        f'<rect x="12" y="16" width="{max(44, len(short_plat)*9 + 16)}" height="22" rx="11" fill="#0F172A" fill-opacity="0.72"/>'
-        f'<text x="20" y="31" fill="#E2E8F0" font-family="sans-serif" font-size="10.5" font-weight="700">{esc_plat}</text>'
-        f'<rect x="12" y="140" width="84" height="20" rx="10" fill="{status_bg}"/>'
-        f'<text x="20" y="154" fill="#FFFFFF" font-family="sans-serif" font-size="9.5" font-weight="700">{status_txt}</text>'
-        '<rect x="0" y="162" width="168" height="62" fill="#0B1120" fill-opacity="0.82"/>'
-        f'{title_svg}'
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{_POSTER_W}" height="{_POSTER_H}" '
+        f'viewBox="0 0 {_POSTER_W} {_POSTER_H}">'
+        '<defs>'
+        '<linearGradient id="g" x1="0" y1="0" x2="0.8" y2="1">'
+        f'<stop offset="0%" stop-color="{accent_hex}" stop-opacity="0.32"/>'
+        f'<stop offset="100%" stop-color="{bg_hex}" stop-opacity="1"/>'
+        '</linearGradient>'
+        '</defs>'
+        f'<rect width="{_POSTER_W}" height="{_POSTER_H}" rx="10" fill="{bg_hex}"/>'
+        f'<rect width="{_POSTER_W}" height="{_POSTER_H}" rx="10" fill="url(#g)"/>'
+        f'<rect x="0" y="0" width="{_POSTER_W}" height="4" fill="{accent_hex}"/>'
+        '<g transform="translate(56, 86)" fill="none" stroke="#E2E8F0" stroke-opacity="0.35" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">'
+        '<rect x="4" y="12" width="40" height="24" rx="8"/>'
+        '<path d="M14 24h8M18 20v8M32 22h.01M36 26h.01"/>'
+        '</g>'
+        f'<rect x="12" y="{_POSTER_H - 34}" width="{max(44, len(short_plat)*8 + 16)}" height="22" rx="11" fill="#0B1120" fill-opacity="0.72"/>'
+        f'<text x="20" y="{_POSTER_H - 19}" fill="#E2E8F0" font-family="sans-serif" font-size="10.5" font-weight="700">{esc_plat}</text>'
         '</svg>'
     )
-    return svg_to_pixbuf(svg, size=224)
+    return _render_svg_rect_pixbuf(svg, _POSTER_W, _POSTER_H)
+
+
+def _find_cached_or_local_cover(title: str, local_path: str = "") -> Path | None:
+    if local_path:
+        parent = Path(local_path).parent
+        for base_dir in (parent, parent.parent):
+            for cname in ("cover.png", "cover.jpg", "cover.jpeg", "poster.png", "poster.jpg", "folder.jpg"):
+                cand = base_dir / cname
+                if cand.is_file():
+                    return cand
+    slug = _slugify_cover_key(title)
+    for ext in (".jpg", ".png", ".webp"):
+        cand = _COVER_CACHE_DIR / f"{slug}{ext}"
+        if cand.is_file() and cand.stat().st_size > 1024:
+            return cand
+    return None
+
+
+def _download_cover_art_sync(title: str) -> Path | None:
+    """Busca capa vertical oficial (Steam 600x900 ou arte open-source) e salva no cache local."""
+    slug = _slugify_cover_key(title)
+    _COVER_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    ua = {"User-Agent": "DriveSync-CoverArt/0.8"}
+
+    # 1) Jogos open-source conhecidos
+    low = title.lower()
+    for kw, url in _KNOWN_OPEN_COVER_URLS.items():
+        if kw in low:
+            dest = _COVER_CACHE_DIR / f"{slug}.png"
+            try:
+                req = urllib.request.Request(url, headers=ua)
+                with urllib.request.urlopen(req, timeout=8) as r:
+                    data = r.read()
+                if len(data) > 1024:
+                    dest.write_bytes(data)
+                    return dest
+            except Exception:
+                pass
+
+    # 2) Busca capa vertical oficial na Steam Store (sem API key)
+    search_term = re.sub(r"\b(classic|ds|3ds|gba|switch|pc|opti|special edition|lite|v\d+)\b", "", low).strip() or title
+    try:
+        q = urllib.parse.quote(search_term)
+        req = urllib.request.Request(
+            f"https://store.steampowered.com/api/storesearch/?term={q}&l=portuguese&cc=BR",
+            headers=ua,
+        )
+        with urllib.request.urlopen(req, timeout=8) as r:
+            payload = json.loads(r.read().decode("utf-8", errors="replace"))
+        items = payload.get("items") or []
+        if items:
+            appid = items[0].get("id")
+            urls = []
+            if appid:
+                urls.append(f"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{appid}/library_600x900.jpg")
+                urls.append(f"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{appid}/header.jpg")
+            if items[0].get("tiny_image"):
+                urls.append(str(items[0]["tiny_image"]))
+            for u in urls:
+                try:
+                    r2 = urllib.request.urlopen(urllib.request.Request(u, headers=ua), timeout=8)
+                    img_bytes = r2.read()
+                    if len(img_bytes) > 2048:
+                        dest = _COVER_CACHE_DIR / f"{slug}.jpg"
+                        dest.write_bytes(img_bytes)
+                        return dest
+                except Exception:
+                    continue
+    except Exception:
+        pass
+    return None
+
+
+def _ensure_cover_art_async(title: str, img_widget: Gtk.Image) -> None:
+    slug = _slugify_cover_key(title)
+    if slug in _COVER_INFLIGHT or slug in _COVER_FAILED:
+        return
+    _COVER_INFLIGHT.add(slug)
+
+    def _worker() -> None:
+        try:
+            saved = _download_cover_art_sync(title)
+            if saved:
+                pb = _load_pixbuf_cover(saved)
+                if pb is not None:
+                    def _apply() -> bool:
+                        if img_widget.get_parent():
+                            img_widget.set_from_pixbuf(pb)
+                        return False
+                    GLib.idle_add(_apply)
+                    return
+            _COVER_FAILED.add(slug)
+        finally:
+            _COVER_INFLIGHT.discard(slug)
+
+    threading.Thread(target=_worker, daemon=True).start()
 
 
 def render_games_panel(win: Any, box: Gtk.Box) -> None:
@@ -463,10 +560,10 @@ def _render_games_grid_subtab(win: Any, box: Gtk.Box) -> Callable[[], None]:
     grid_box = Gtk.FlowBox()
     grid_box.set_selection_mode(Gtk.SelectionMode.NONE)
     grid_box.set_homogeneous(True)
-    grid_box.set_column_spacing(16)
-    grid_box.set_row_spacing(18)
-    grid_box.set_min_children_per_line(2)
-    grid_box.set_max_children_per_line(6)
+    grid_box.set_column_spacing(14)
+    grid_box.set_row_spacing(16)
+    grid_box.set_min_children_per_line(1)
+    grid_box.set_max_children_per_line(5)
     grid_box.set_valign(Gtk.Align.START)
     box.pack_start(grid_box, True, True, 0)
 
@@ -614,22 +711,36 @@ def _render_games_grid_subtab(win: Any, box: Gtk.Box) -> Callable[[], None]:
                 f"Clique para jogar {title} ({plat}) — {str(it.get('recommendedEmulator') or '').split(' (')[0]}"
             )
 
-            p_inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-            pb = _render_game_poster_pixbuf(title, plat, is_cloud_only, str(it.get("localPath") or ""))
-            if pb is not None:
-                img = Gtk.Image.new_from_pixbuf(pb)
-                img.set_halign(Gtk.Align.CENTER)
-                p_inner.pack_start(img, False, False, 0)
+            p_inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            overlay = Gtk.Overlay()
+            cached_cover = _find_cached_or_local_cover(title, str(it.get("localPath") or ""))
+            pb = _load_pixbuf_cover(cached_cover) if cached_cover else _render_fallback_poster_pixbuf(title, plat)
+            img = Gtk.Image.new_from_pixbuf(pb) if pb is not None else Gtk.Image()
+            img.set_halign(Gtk.Align.CENTER)
+            overlay.add(img)
+            if not cached_cover:
+                _ensure_cover_art_async(title, img)
+
+            badge_text = "100% Nuvem" if is_cloud_only else ("Local + Nuvem" if is_both else "Local")
+            badge_cls = "badge-syncing" if is_cloud_only else "badge-ok"
+            st_badge = _make_badge(badge_text, badge_cls)
+            st_badge.set_halign(Gtk.Align.END)
+            st_badge.set_valign(Gtk.Align.START)
+            st_badge.set_margin_top(8)
+            st_badge.set_margin_end(8)
+            overlay.add_overlay(st_badge)
+            p_inner.pack_start(overlay, False, False, 0)
 
             t_lbl = Gtk.Label(xalign=0)
             t_lbl.set_markup(f"<b>{GLib.markup_escape_text(title)}</b>")
             t_lbl.set_ellipsize(Pango.EllipsizeMode.END)
-            t_lbl.set_max_width_chars(20)
+            t_lbl.set_max_width_chars(19)
             p_inner.pack_start(t_lbl, False, False, 0)
 
             meta_lbl = Gtk.Label(label=f"{plat}  •  {format_bytes(it.get('sizeBytes'))}", xalign=0)
             meta_lbl.get_style_context().add_class("muted")
             meta_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+            meta_lbl.set_max_width_chars(22)
             p_inner.pack_start(meta_lbl, False, False, 0)
 
             poster_btn.add(p_inner)

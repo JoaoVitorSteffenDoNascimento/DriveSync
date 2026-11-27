@@ -1363,13 +1363,14 @@ func isIgnoredWindowsHelperExe(relPath, name string) bool {
 		"unins", "uninstall", "vcredist", "vc_redist", "dxsetup", "dxwebsetup", "directx",
 		"dotnet", "crashhandler", "unitycrashhandler", "ue4prereq", "ueprereq", "redist",
 		"physx", "openal", "oalinst", "xnafx", "ndp4", "easyanticheat_setup",
+		"wget", "curl", "gpadcfg", "gamepad", "joycfg", "configtool", "updater", "patcher", "7za", "7z",
 	} {
 		if strings.HasPrefix(lowName, prefix) {
 			return true
 		}
 	}
 	switch lowName {
-	case "setup.exe", "install.exe", "uninstall.exe", "config.exe", "crashreportclient.exe":
+	case "setup.exe", "install.exe", "uninstall.exe", "config.exe", "crashreportclient.exe", "settings.exe", "options.exe":
 		return true
 	}
 	return false
@@ -1542,6 +1543,10 @@ func (s *Server) ListStreamFiles(filterFolderID, filterCategory string) ([]confi
 		}
 	}
 
+	// Deduplica jogos de PC por subpasta raiz (ex.: Biblioteca/PC/<NomeDoJogo>/...),
+	// mantendo apenas 1 executável principal por jogo (o maior .exe válido) para evitar cards repetidos.
+	out = deduplicatePCGameFolders(out)
+
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Category == "game_iso" && out[j].Category != "game_iso" {
 			return true
@@ -1552,4 +1557,44 @@ func (s *Server) ListStreamFiles(filterFolderID, filterCategory string) ([]confi
 		return out[i].SizeBytes > out[j].SizeBytes
 	})
 	return out, nil
+}
+
+func pcGameRootKey(folderID, relPath string) string {
+	parts := strings.Split(strings.Trim(filepath.ToSlash(relPath), "/"), "/")
+	for i, seg := range parts {
+		low := strings.ToLower(seg)
+		if (low == "pc" || low == "windows") && i+2 < len(parts) {
+			return folderID + "::" + strings.ToLower(strings.Join(parts[:i+2], "/"))
+		}
+	}
+	return ""
+}
+
+func deduplicatePCGameFolders(items []config.StreamFileItem) []config.StreamFileItem {
+	bestIdx := make(map[string]int)
+	for i, it := range items {
+		if it.Category != "game_iso" || !strings.EqualFold(it.Extension, ".exe") {
+			continue
+		}
+		key := pcGameRootKey(it.FolderID, it.RelativePath)
+		if key == "" {
+			continue
+		}
+		if prev, ok := bestIdx[key]; !ok || it.SizeBytes > items[prev].SizeBytes {
+			bestIdx[key] = i
+		}
+	}
+	if len(bestIdx) == 0 {
+		return items
+	}
+	res := make([]config.StreamFileItem, 0, len(items))
+	for i, it := range items {
+		if it.Category == "game_iso" && strings.EqualFold(it.Extension, ".exe") {
+			if key := pcGameRootKey(it.FolderID, it.RelativePath); key != "" && bestIdx[key] != i {
+				continue
+			}
+		}
+		res = append(res, it)
+	}
+	return res
 }

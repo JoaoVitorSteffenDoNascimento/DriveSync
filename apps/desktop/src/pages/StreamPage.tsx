@@ -62,9 +62,13 @@ function cleanGameTitle(name: string, relPath = ''): string {
   const lower = name.toLowerCase();
   if (lower.endsWith('.exe') && relPath) {
     const parts = relPath.replace(/\\/g, '/').split('/').filter(Boolean);
+    const pcIdx = parts.findIndex((p) => p.toLowerCase() === 'pc' || p.toLowerCase() === 'windows');
+    if (pcIdx >= 0 && pcIdx + 1 < parts.length - 1) {
+      return parts[pcIdx + 1].replace(/[-_]+/g, ' ').trim();
+    }
     if (
       parts.length >= 2 &&
-      !['pc', 'windows', 'biblioteca', 'bin', 'binaries', 'win64', 'win32'].includes(
+      !['pc', 'windows', 'biblioteca', 'gamedata', 'bin', 'binaries', 'win64', 'win32'].includes(
         parts[parts.length - 2].toLowerCase(),
       )
     ) {
