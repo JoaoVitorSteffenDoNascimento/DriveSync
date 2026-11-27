@@ -36,6 +36,7 @@ from icons import make_brand_logo, make_icon, make_icon_button  # noqa: E402
 from panels_extended import (  # noqa: E402
     open_command_palette,
     render_external_services_section,
+    render_games_panel,
     render_stream_panel,
     render_tools_panel,
 )
@@ -256,6 +257,22 @@ window, dialog {{
 .list-row {{
   padding: 10px 0;
   border-bottom: 1px solid {p['border']};
+}}
+.game-poster-card {{
+  background-color: {p['surface']};
+  border: 1px solid {p['border']};
+  border-radius: 12px;
+  padding: 10px;
+}}
+.game-poster-card:hover {{
+  border-color: {p['primary']};
+}}
+.game-poster-btn {{
+  background-image: none;
+  background-color: transparent;
+  border: none;
+  padding: 0;
+  box-shadow: none;
 }}
 progressbar trough {{
   min-height: 7px;
@@ -698,7 +715,8 @@ class DriveSyncWindow(Gtk.ApplicationWindow):
         nav_items = [
             ("folders", "Pastas", "folder-sync"),
             ("graph", "Grafo & Branches", "git-branch"),
-            ("stream", "Streaming & Jogos", "gamepad"),
+            ("games", "Jogos", "gamepad"),
+            ("stream", "Streaming", "radio"),
             ("tools", "Ferramentas", "wrench"),
             ("services", "Serviços", "layers"),
             ("devices", "Meus Dispositivos", "users"),
@@ -832,6 +850,7 @@ class DriveSyncWindow(Gtk.ApplicationWindow):
 
         self.folders_box = self._wrap_scrolled("folders")
         self._build_graph_page()
+        self.games_box = self._wrap_scrolled("games")
         self.stream_box = self._wrap_scrolled("stream")
         self.tools_box = self._wrap_scrolled("tools")
         self.services_box = self._wrap_scrolled("services")
@@ -965,6 +984,8 @@ class DriveSyncWindow(Gtk.ApplicationWindow):
             self._render_folders()
         elif self.current_tab == "graph":
             self._refresh_graph_tab()
+        elif self.current_tab == "games":
+            render_games_panel(self, self.games_box)
         elif self.current_tab == "stream":
             render_stream_panel(self, self.stream_box)
         elif self.current_tab == "tools":

@@ -199,32 +199,138 @@ def _confirm_action(parent: Gtk.Window, title: str, secondary: str) -> bool:
 
 
 # ============================================================================
-# 1. ABA STREAMING DE REDE & JOGOS (+ GAMER LIVE, SAVES & PENDRIVE)
+# 1A. ABA JOGOS — BIBLIOTECA ESTILO NETFLIX / EPIC GAMES (1 CLIQUE NA CAPA)
 # ============================================================================
 
-STREAM_SUBTABS: list[tuple[str, str, str]] = [
-    ("streaming", "Biblioteca de Jogos", "gamepad"),
+GAMES_SUBTABS: list[tuple[str, str, str]] = [
+    ("library", "Biblioteca", "gamepad"),
     ("gamer", "Perfis, Saves & Pendrive", "users"),
 ]
 
+_PLATFORM_POSTER_PALETTE: list[tuple[str, tuple[str, str, str]]] = [
+    ("pc", ("#0F172A", "#0284C7", "PC")),
+    ("doom", ("#450A0A", "#DC2626", "DOOM")),
+    ("switch", ("#4C0519", "#E11D48", "SWITCH")),
+    ("3ds", ("#1E1B4B", "#6366F1", "3DS")),
+    ("nds", ("#0C4A6E", "#0EA5E9", "NDS")),
+    ("game boy", ("#1E1B4B", "#818CF8", "GBA")),
+    ("playstation 3", ("#0F172A", "#3B82F6", "PS3")),
+    ("playstation 2", ("#172554", "#2563EB", "PS2")),
+    ("playstation 1", ("#1E293B", "#60A5FA", "PS1")),
+    ("psp", ("#111827", "#64748B", "PSP")),
+    ("gamecube", ("#2E1065", "#9333EA", "GC/WII")),
+]
 
-def render_stream_panel(win: Any, box: Gtk.Box) -> None:
-    """Renderiza a aba Streaming & Jogos abrindo direto na Biblioteca de Jogos clicável em 1 clique."""
+
+def _clean_game_title(name: str, rel_path: str = "") -> str:
+    """Deriva um título limpo de exibição (para jogos de PC usa o nome da pasta do jogo)."""
+    ext = Path(name).suffix.lower()
+    if ext == ".exe" and rel_path:
+        parts = [p for p in rel_path.replace("\\", "/").split("/") if p]
+        if len(parts) >= 2 and parts[-2].lower() not in ("pc", "windows", "biblioteca", "bin", "binaries", "win64", "win32"):
+            return parts[-2].replace("_", " ").strip()
+    stem = Path(name).stem
+    for suffix in ("-Homebrew", "_Homebrew", "-homebrew", "_homebrew"):
+        if stem.endswith(suffix):
+            stem = stem[: -len(suffix)]
+    cleaned = re.sub(r"[-_]+", " ", stem).strip()
+    return cleaned or name
+
+
+def _poster_palette_for_platform(platform: str) -> tuple[str, str, str]:
+    low = (platform or "").lower()
+    for key, pal in _PLATFORM_POSTER_PALETTE:
+        if key in low:
+            return pal
+    return ("#1E293B", "#3B82F6", "JOGO")
+
+
+def _wrap_svg_title(title: str, max_chars: int = 14) -> list[str]:
+    words = title.split()
+    if not words:
+        return ["Jogo"]
+    lines: list[str] = []
+    cur = ""
+    for w in words:
+        cand = f"{cur} {w}".strip() if cur else w
+        if len(cand) <= max_chars:
+            cur = cand
+        else:
+            if cur:
+                lines.append(cur)
+            cur = w[:max_chars]
+        if len(lines) == 2:
+            break
+    if cur and len(lines) < 2:
+        lines.append(cur)
+    return lines or [title[:max_chars]]
+
+
+def _render_game_poster_pixbuf(title: str, platform: str, is_cloud_only: bool, local_path: str = "") -> Any:
+    """Carrega capa real (cover.png/jpg) se existir na pasta do jogo, ou gera poster SVG 3:4 estilizado."""
+    if local_path:
+        parent = Path(local_path).parent
+        for cname in ("cover.png", "cover.jpg", "cover.jpeg", "poster.png", "poster.jpg", "folder.jpg"):
+            cand = parent / cname
+            if cand.is_file():
+                try:
+                    from gi.repository import GdkPixbuf
+                    return GdkPixbuf.Pixbuf.new_from_file_at_scale(str(cand), 168, 224, False)
+                except Exception:
+                    pass
+
+    bg_hex, accent_hex, short_plat = _poster_palette_for_platform(platform)
+    esc_plat = GLib.markup_escape_text(short_plat)
+    lines = _wrap_svg_title(title, 15)
+    initials = "".join(w[0].upper() for w in title.split()[:2] if w and w[0].isalnum()) or "JG"
+    esc_init = GLib.markup_escape_text(initials)
+    status_txt = "100% Nuvem" if is_cloud_only else "Local + Nuvem"
+    status_bg = "#0284C7" if is_cloud_only else "#15803D"
+
+    title_svg = ""
+    base_y = 176 if len(lines) == 2 else 192
+    for idx, ln in enumerate(lines):
+        esc_ln = GLib.markup_escape_text(ln)
+        title_svg += (
+            f'<text x="14" y="{base_y + idx * 20}" fill="#F8FAFC" '
+            f'font-family="sans-serif" font-size="14.5" font-weight="700">{esc_ln}</text>'
+        )
+
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="168" height="224" viewBox="0 0 168 224">'
+        f'<rect width="168" height="224" rx="10" fill="{bg_hex}"/>'
+        f'<rect x="0" y="0" width="168" height="6" fill="{accent_hex}"/>'
+        f'<circle cx="144" cy="54" r="56" fill="{accent_hex}" fill-opacity="0.18"/>'
+        f'<circle cx="24" cy="128" r="42" fill="{accent_hex}" fill-opacity="0.10"/>'
+        f'<text x="84" y="118" text-anchor="middle" fill="#FFFFFF" fill-opacity="0.16" '
+        f'font-family="sans-serif" font-size="58" font-weight="800">{esc_init}</text>'
+        f'<rect x="12" y="16" width="{max(44, len(short_plat)*9 + 16)}" height="22" rx="11" fill="#0F172A" fill-opacity="0.72"/>'
+        f'<text x="20" y="31" fill="#E2E8F0" font-family="sans-serif" font-size="10.5" font-weight="700">{esc_plat}</text>'
+        f'<rect x="12" y="140" width="84" height="20" rx="10" fill="{status_bg}"/>'
+        f'<text x="20" y="154" fill="#FFFFFF" font-family="sans-serif" font-size="9.5" font-weight="700">{status_txt}</text>'
+        '<rect x="0" y="162" width="168" height="62" fill="#0B1120" fill-opacity="0.82"/>'
+        f'{title_svg}'
+        '</svg>'
+    )
+    return svg_to_pixbuf(svg, size=224)
+
+
+def render_games_panel(win: Any, box: Gtk.Box) -> None:
+    """Renderiza a aba dedicada de Jogos com grade de capas estilo Netflix/Epic Games."""
     _clear_box(box)
-    if not hasattr(win, "_stream_subtab"):
-        win._stream_subtab = "streaming"
+    if not hasattr(win, "_games_subtab"):
+        win._games_subtab = "library"
 
-    # Cabeçalho da página
     hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
     hleft = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
     title_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     title_row.pack_start(make_icon("gamepad", 22, win._icon_primary), False, False, 0)
-    t_lbl = Gtk.Label(label="Biblioteca de Jogos & Streaming", xalign=0)
+    t_lbl = Gtk.Label(label="Jogos", xalign=0)
     t_lbl.get_style_context().add_class("page-title")
     title_row.pack_start(t_lbl, False, False, 0)
     hleft.pack_start(title_row, False, False, 0)
     sub = Gtk.Label(
-        label="Clique em qualquer jogo para jogar na hora — inclusive 100% na nuvem, sem configuração manual.",
+        label="Clique em qualquer capa para jogar na hora — direto da nuvem ou do computador.",
         xalign=0,
     )
     sub.get_style_context().add_class("page-subtitle")
@@ -233,13 +339,49 @@ def render_stream_panel(win: Any, box: Gtk.Box) -> None:
     hdr.pack_start(hleft, True, True, 0)
 
     reload_ref: list[Callable[[], None]] = [lambda: None]
+
+    # Botão para tornar a biblioteca de jogos acessível a qualquer pessoa que logar no DriveSync
+    share_pub_btn = make_icon_button("Compartilhar biblioteca", "globe", win._icon_text, 14, "btn")
+    share_pub_btn.set_valign(Gtk.Align.CENTER)
+    share_pub_btn.set_tooltip_text("Libera a pasta Jogos DriveSync para qualquer pessoa que logar no DriveSync (somente leitura)")
+
+    def _on_share_public_games(_w: Any) -> None:
+        folders = win.snapshot.get("folders") or []
+        game_folder = next(
+            (f for f in folders if "jogo" in str(f.get("name") or "").lower() or f.get("allowLargeFiles")),
+            folders[0] if folders else None,
+        )
+        if not game_folder:
+            win._show_notice("Conecte primeiro uma pasta de jogos na aba Pastas.", is_error=True)
+            return
+        fid = str(game_folder.get("id") or "")
+        fname = str(game_folder.get("name") or "Jogos DriveSync")
+        share_code = str(game_folder.get("shareCode") or "")
+        win._show_notice(f"Liberando '{fname}' para qualquer pessoa que logar no DriveSync...")
+
+        def _done(_res: Any) -> None:
+            if share_code:
+                win._copy_clipboard(share_code)
+            win._show_notice(
+                f"'{fname}' agora está pública (leitura) para qualquer pessoa que logar no DriveSync!"
+                + (f" Código copiado: {share_code}" if share_code else "")
+            )
+
+        win._run_bg(
+            lambda: win.client.share_folder(fid, "anyone", "reader"),
+            _done,
+            lambda err: win._show_notice(err, is_error=True),
+        )
+
+    share_pub_btn.connect("clicked", _on_share_public_games)
+    hdr.pack_start(share_pub_btn, False, False, 0)
+
     refresh_btn = make_icon_button("Atualizar", "refresh", win._icon_text, 14, "btn")
     refresh_btn.set_valign(Gtk.Align.CENTER)
     refresh_btn.connect("clicked", lambda _w: reload_ref[0]())
     hdr.pack_start(refresh_btn, False, False, 0)
     box.pack_start(hdr, False, False, 0)
 
-    # Barra horizontal de sub-abas (mesmo padrão visual de Ferramentas)
     tab_bar = Gtk.FlowBox()
     tab_bar.set_selection_mode(Gtk.SelectionMode.NONE)
     tab_bar.set_column_spacing(6)
@@ -250,7 +392,7 @@ def render_stream_panel(win: Any, box: Gtk.Box) -> None:
     tab_btns: dict[str, tuple[Gtk.Button, Gtk.Box, str]] = {}
 
     def _select_subtab(key: str) -> None:
-        win._stream_subtab = key
+        win._games_subtab = key
         for k, (b, ic_holder, ic_name) in tab_btns.items():
             ctx = b.get_style_context()
             ctx.remove_class("subtab-btn")
@@ -265,11 +407,11 @@ def render_stream_panel(win: Any, box: Gtk.Box) -> None:
         if key == "gamer":
             reload_ref[0] = _render_gamer_live_subtab(win, sub_content_box)
         else:
-            reload_ref[0] = _render_streaming_classic_subtab(win, sub_content_box)
+            reload_ref[0] = _render_games_grid_subtab(win, sub_content_box)
         sub_content_box.show_all()
 
-    for key, label, icon_name in STREAM_SUBTABS:
-        active = win._stream_subtab == key
+    for key, label, icon_name in GAMES_SUBTABS:
+        active = win._games_subtab == key
         b = Gtk.Button()
         b.get_style_context().add_class("subtab-btn")
         if active:
@@ -289,7 +431,274 @@ def render_stream_panel(win: Any, box: Gtk.Box) -> None:
     box.pack_start(sub_content_box, True, True, 0)
     box.show_all()
 
-    _select_subtab(win._stream_subtab if win._stream_subtab in ("streaming", "gamer") else "streaming")
+    _select_subtab(win._games_subtab if win._games_subtab in ("library", "gamer") else "library")
+
+
+def _render_games_grid_subtab(win: Any, box: Gtk.Box) -> Callable[[], None]:
+    """Grade de capas clicáveis estilo Netflix / Epic Games com filtro por console e 1-clique 100% nuvem."""
+    if not hasattr(win, "_games_platform_filter"):
+        win._games_platform_filter = "all"
+
+    toolbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    search_entry = Gtk.Entry()
+    search_entry.set_placeholder_text("Buscar jogo ou console...")
+    search_entry.set_width_chars(24)
+    toolbar.pack_start(search_entry, False, False, 0)
+
+    count_lbl = Gtk.Label(label="", xalign=0)
+    count_lbl.get_style_context().add_class("muted")
+    toolbar.pack_start(count_lbl, True, True, 0)
+
+    cloud_all_holder = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    toolbar.pack_end(cloud_all_holder, False, False, 0)
+    box.pack_start(toolbar, False, False, 0)
+
+    platform_chips_box = Gtk.FlowBox()
+    platform_chips_box.set_selection_mode(Gtk.SelectionMode.NONE)
+    platform_chips_box.set_column_spacing(6)
+    platform_chips_box.set_row_spacing(6)
+    platform_chips_box.set_max_children_per_line(10)
+    box.pack_start(platform_chips_box, False, False, 0)
+
+    grid_box = Gtk.FlowBox()
+    grid_box.set_selection_mode(Gtk.SelectionMode.NONE)
+    grid_box.set_homogeneous(True)
+    grid_box.set_column_spacing(16)
+    grid_box.set_row_spacing(18)
+    grid_box.set_min_children_per_line(2)
+    grid_box.set_max_children_per_line(6)
+    grid_box.set_valign(Gtk.Align.START)
+    box.pack_start(grid_box, True, True, 0)
+
+    loaded_games_ref: list[list[dict[str, Any]]] = [[]]
+
+    def _play_game(item: dict[str, Any]) -> None:
+        fid = str(item.get("folderId") or "")
+        rel = str(item.get("relativePath") or "")
+        title = _clean_game_title(str(item.get("name") or "Jogo"), rel)
+        cloud_only = bool(item.get("cloudAvailable")) and not bool(item.get("localAvailable"))
+        win._show_notice(
+            f"Iniciando '{title}' 100% direto da nuvem..." if cloud_only else f"Iniciando '{title}'..."
+        )
+        win._run_bg(
+            lambda: win.client.play_stream_item(fid, rel),
+            lambda res: win._show_notice(str(res.get("message") or f"'{title}' aberto com sucesso.")),
+            lambda err: win._show_notice(err, is_error=True),
+        )
+
+    def _make_one_cloud_only(item: dict[str, Any]) -> None:
+        fid = str(item.get("folderId") or "")
+        rel = str(item.get("relativePath") or "")
+        title = _clean_game_title(str(item.get("name") or "Jogo"), rel)
+        if not _confirm_action(
+            win,
+            f"Deixar '{title}' 100% na nuvem?",
+            "A cópia local será removida para liberar espaço no PC, mantendo o jogo salvo no Google Drive pronto para jogar em 1 clique.",
+        ):
+            return
+        win._run_bg(
+            lambda: win.client.set_stream_file_cloud_only(fid, rel),
+            lambda res: (
+                win._show_notice(f"'{title}' agora está 100% na nuvem ({format_bytes(res.get('freedBytes'))} liberados)."),
+                _load_games(),
+            ),
+            lambda err: win._show_notice(err, is_error=True),
+        )
+
+    def _make_all_cloud_only(cands: list[dict[str, Any]]) -> None:
+        if not cands:
+            return
+        if not _confirm_action(
+            win,
+            f"Deixar {len(cands)} jogo(s) 100% na nuvem?",
+            "As cópias locais serão removidas para liberar espaço, mantendo todos os jogos prontos para abrir direto do Google Drive.",
+        ):
+            return
+
+        def _worker() -> dict[str, Any]:
+            freed = 0
+            for it in cands:
+                res = win.client.set_stream_file_cloud_only(
+                    str(it.get("folderId") or ""),
+                    str(it.get("relativePath") or ""),
+                )
+                freed += int(res.get("freedBytes") or 0)
+            return {"count": len(cands), "freed": freed}
+
+        win._run_bg(
+            _worker,
+            lambda r: (
+                win._show_notice(f"{r['count']} jogo(s) agora estão 100% na nuvem ({format_bytes(r['freed'])} liberados)."),
+                _load_games(),
+            ),
+            lambda err: win._show_notice(err, is_error=True),
+        )
+
+    def _clear_flowbox(fb: Gtk.FlowBox) -> None:
+        for ch in list(fb.get_children()):
+            fb.remove(ch)
+            ch.destroy()
+
+    def _render_grid(items: list[dict[str, Any]], store_raw: bool = True) -> None:
+        if store_raw:
+            loaded_games_ref[0] = items
+        if not grid_box.get_parent():
+            return
+
+        _clear_box(cloud_all_holder)
+        both_items = [it for it in items if bool(it.get("localAvailable")) and bool(it.get("cloudAvailable"))]
+        if len(both_items) >= 1:
+            b_all = make_icon_button(f"Todos 100% Nuvem ({len(both_items)})", "cloud", win._icon_text, 13, "btn")
+            b_all.connect("clicked", lambda _w, c=both_items: _make_all_cloud_only(c))
+            cloud_all_holder.pack_start(b_all, False, False, 0)
+            cloud_all_holder.show_all()
+
+        # Chips de plataforma dinâmicos
+        platforms = sorted({str(it.get("platformLabel") or "Outro") for it in items})
+        if win._games_platform_filter != "all" and win._games_platform_filter not in platforms:
+            win._games_platform_filter = "all"
+        _clear_flowbox(platform_chips_box)
+        for pkey, plbl in [("all", f"Todos ({len(items)})")] + [(p, p) for p in platforms]:
+            btn = Gtk.Button(label=plbl)
+            btn.get_style_context().add_class("btn-primary" if win._games_platform_filter == pkey else "btn")
+
+            def _pick(_w: Any, target_p: str = pkey) -> None:
+                win._games_platform_filter = target_p
+                _render_grid(loaded_games_ref[0], store_raw=False)
+
+            btn.connect("clicked", _pick)
+            platform_chips_box.add(btn)
+        platform_chips_box.show_all()
+
+        q = search_entry.get_text().strip().lower()
+        filtered = []
+        for it in items:
+            plat = str(it.get("platformLabel") or "Outro")
+            if win._games_platform_filter != "all" and plat != win._games_platform_filter:
+                continue
+            title = _clean_game_title(str(it.get("name") or ""), str(it.get("relativePath") or ""))
+            if q and not (
+                q in title.lower()
+                or q in str(it.get("name") or "").lower()
+                or q in plat.lower()
+                or q in str(it.get("recommendedEmulator") or "").lower()
+            ):
+                continue
+            filtered.append((title, plat, it))
+
+        count_lbl.set_text(f"{len(filtered)} jogo(s) na biblioteca")
+        _clear_flowbox(grid_box)
+
+        if not filtered:
+            empty = Gtk.Label(
+                label="Nenhum jogo encontrado neste filtro. Adicione jogos em ~/Jogos-DriveSync/Biblioteca/ ou limpe a busca.",
+                xalign=0,
+            )
+            empty.get_style_context().add_class("muted")
+            empty.set_line_wrap(True)
+            grid_box.add(empty)
+            grid_box.show_all()
+            return
+
+        for title, plat, it in filtered[:120]:
+            is_cloud_only = bool(it.get("cloudAvailable")) and not bool(it.get("localAvailable"))
+            is_both = bool(it.get("localAvailable")) and bool(it.get("cloudAvailable"))
+
+            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            card.get_style_context().add_class("game-poster-card")
+
+            poster_btn = Gtk.Button()
+            poster_btn.get_style_context().add_class("game-poster-btn")
+            poster_btn.set_relief(Gtk.ReliefStyle.NONE)
+            poster_btn.set_tooltip_text(
+                f"Clique para jogar {title} ({plat}) — {str(it.get('recommendedEmulator') or '').split(' (')[0]}"
+            )
+
+            p_inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            pb = _render_game_poster_pixbuf(title, plat, is_cloud_only, str(it.get("localPath") or ""))
+            if pb is not None:
+                img = Gtk.Image.new_from_pixbuf(pb)
+                img.set_halign(Gtk.Align.CENTER)
+                p_inner.pack_start(img, False, False, 0)
+
+            t_lbl = Gtk.Label(xalign=0)
+            t_lbl.set_markup(f"<b>{GLib.markup_escape_text(title)}</b>")
+            t_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+            t_lbl.set_max_width_chars(20)
+            p_inner.pack_start(t_lbl, False, False, 0)
+
+            meta_lbl = Gtk.Label(label=f"{plat}  •  {format_bytes(it.get('sizeBytes'))}", xalign=0)
+            meta_lbl.get_style_context().add_class("muted")
+            meta_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+            p_inner.pack_start(meta_lbl, False, False, 0)
+
+            poster_btn.add(p_inner)
+            poster_btn.connect("clicked", lambda _w, item_ref=it: _play_game(item_ref))
+            card.pack_start(poster_btn, True, True, 0)
+
+            if is_both:
+                b_cloud = make_icon_button("Só Nuvem", "cloud", win._icon_text, 12, "btn")
+                b_cloud.connect("clicked", lambda _w, item_ref=it: _make_one_cloud_only(item_ref))
+                card.pack_start(b_cloud, False, False, 0)
+
+            grid_box.add(card)
+        grid_box.show_all()
+
+    def _load_games() -> None:
+        win._run_bg(
+            lambda: win.client.list_stream_files("", "game_iso"),
+            lambda items: _render_grid(items if isinstance(items, list) else []),
+            lambda err: win._show_notice(err, is_error=True),
+        )
+
+    search_entry.connect("changed", lambda _e: _render_grid(loaded_games_ref[0], store_raw=False))
+    _load_games()
+    return _load_games
+
+
+# ============================================================================
+# 1B. ABA STREAMING DE REDE & MÍDIA (VÍDEOS, ÁUDIO, WEBDAV, LAN & EMULADORES)
+# ============================================================================
+
+STREAM_SUBTABS: list[tuple[str, str, str]] = [
+    ("streaming", "Mídia & Servidor LAN", "radio"),
+]
+
+
+def render_stream_panel(win: Any, box: Gtk.Box) -> None:
+    """Renderiza a aba dedicada de Streaming de Rede (Vídeos, Áudio, WebDAV, LAN, QR Code e Emuladores)."""
+    _clear_box(box)
+    win._stream_subtab = "streaming"
+
+    hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+    hleft = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+    title_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    title_row.pack_start(make_icon("radio", 22, win._icon_primary), False, False, 0)
+    t_lbl = Gtk.Label(label="Streaming de Rede & Mídia", xalign=0)
+    t_lbl.get_style_context().add_class("page-title")
+    title_row.pack_start(t_lbl, False, False, 0)
+    hleft.pack_start(title_row, False, False, 0)
+    sub = Gtk.Label(
+        label="Transmita vídeos, áudio e pastas pela rede LAN via HTTP Byte-Range 206, WebDAV e QR Code.",
+        xalign=0,
+    )
+    sub.get_style_context().add_class("page-subtitle")
+    sub.set_line_wrap(True)
+    hleft.pack_start(sub, False, False, 0)
+    hdr.pack_start(hleft, True, True, 0)
+
+    reload_ref: list[Callable[[], None]] = [lambda: None]
+    refresh_btn = make_icon_button("Atualizar", "refresh", win._icon_text, 14, "btn")
+    refresh_btn.set_valign(Gtk.Align.CENTER)
+    refresh_btn.connect("clicked", lambda _w: reload_ref[0]())
+    hdr.pack_start(refresh_btn, False, False, 0)
+    box.pack_start(hdr, False, False, 0)
+
+    sub_content_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+    win._stream_category = "video"
+    reload_ref[0] = _render_streaming_classic_subtab(win, sub_content_box)
+    box.pack_start(sub_content_box, True, True, 0)
+    box.show_all()
 
 
 def _render_streaming_classic_subtab(win: Any, box: Gtk.Box) -> Callable[[], None]:

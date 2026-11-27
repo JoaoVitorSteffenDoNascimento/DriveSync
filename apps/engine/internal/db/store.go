@@ -53,12 +53,15 @@ func Open(dbPath string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
-	conn.SetMaxOpenConns(1)
+	// Em WAL, permitir múltiplas conexões simultâneas evita que leituras da UI (/api/snapshot, /api/stream/files)
+	// fiquem travadas esperando escritas em rajada durante uploads de centenas de arquivos.
+	conn.SetMaxOpenConns(4)
+	conn.SetMaxIdleConns(4)
 
 	pragmas := []string{
 		"PRAGMA journal_mode=WAL;",
 		"PRAGMA synchronous=NORMAL;",
-		"PRAGMA busy_timeout=5000;",
+		"PRAGMA busy_timeout=15000;",
 		"PRAGMA foreign_keys=ON;",
 		"PRAGMA temp_store=MEMORY;",
 		"PRAGMA cache_size=-2000;",

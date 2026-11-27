@@ -348,10 +348,18 @@ export const App: React.FC<{ overrideClient?: DaemonClient }> = ({ overrideClien
 
         <button
           type="button"
+          className={`nav-btn ${tab === 'games' ? 'active' : ''}`}
+          onClick={() => setTab('games')}
+        >
+          <Gamepad2 size={17} /> Jogos
+        </button>
+
+        <button
+          type="button"
           className={`nav-btn ${tab === 'stream' ? 'active' : ''}`}
           onClick={() => setTab('stream')}
         >
-          <Radio size={17} /> Streaming & Jogos
+          <Radio size={17} /> Streaming
         </button>
 
         <button
@@ -504,8 +512,24 @@ export const App: React.FC<{ overrideClient?: DaemonClient }> = ({ overrideClien
               />
             )}
 
+            {tab === 'games' && (
+              <StreamPage
+                key="games"
+                mode="games"
+                client={client}
+                snapshot={snapshot}
+                onRefreshSnapshot={refresh}
+              />
+            )}
+
             {tab === 'stream' && (
-              <StreamPage client={client} snapshot={snapshot} onRefreshSnapshot={refresh} />
+              <StreamPage
+                key="stream"
+                mode="stream"
+                client={client}
+                snapshot={snapshot}
+                onRefreshSnapshot={refresh}
+              />
             )}
 
             {tab === 'tools' && (

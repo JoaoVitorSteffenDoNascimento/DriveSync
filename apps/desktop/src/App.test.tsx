@@ -1005,9 +1005,9 @@ describe('App UI DriveSync', () => {
       });
       await act(async () => {});
 
-      // 1. Streaming & Jogos
+      // 1. Streaming (aba separada de Jogos)
       const streamBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button.nav-btn')).find((b) =>
-        b.textContent?.includes('Streaming & Jogos'),
+        b.textContent?.trim() === 'Streaming',
       );
       expect(streamBtn).toBeDefined();
       await act(async () => {
@@ -1015,7 +1015,7 @@ describe('App UI DriveSync', () => {
       });
       await waitForText(container, 'ShadowOfTheColossus.iso');
 
-      expect(container.textContent).toContain('Streaming de Rede & Jogos');
+      expect(container.textContent).toContain('Streaming de Rede & Mídia');
       expect(container.textContent).toContain('Biblioteca de Jogos');
       expect(container.textContent).toContain('Pasta: Drive Master Equipe');
       expect(container.textContent).toContain('Cache Hit Rate');
@@ -1156,13 +1156,13 @@ describe('App UI DriveSync', () => {
         }),
       );
 
-      // 2. Navega para Streaming & Jogos -> sub-aba Gamer Live, Saves & Pendrive
-      const streamBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button.nav-btn')).find((b) =>
-        b.textContent?.includes('Streaming & Jogos'),
+      // 2. Navega para Jogos -> sub-aba Gamer Live, Saves & Pendrive
+      const gamesBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button.nav-btn')).find((b) =>
+        b.textContent?.trim() === 'Jogos',
       );
-      expect(streamBtn).toBeDefined();
+      expect(gamesBtn).toBeDefined();
       await act(async () => {
-        streamBtn!.click();
+        gamesBtn!.click();
       });
       await waitForText(container, 'Gamer Live, Saves & Pendrive');
 

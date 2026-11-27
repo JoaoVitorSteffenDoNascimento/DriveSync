@@ -1588,7 +1588,9 @@ func (s *Server) handleAccountDiscoveredFolders(w http.ResponseWriter, r *http.R
 	}
 	settings, _ := s.store.GetSettings()
 	filtered := make([]config.DiscoveredRemoteFolder, 0)
+	seenRemote := make(map[string]struct{}, len(all))
 	for _, item := range all {
+		seenRemote[item.RemoteFolderID] = struct{}{}
 		for _, dev := range item.Devices {
 			devCopy := dev
 			devCopy.FolderID = item.RemoteFolderID
@@ -1597,6 +1599,29 @@ func (s *Server) handleAccountDiscoveredFolders(w http.ResponseWriter, r *http.R
 		}
 		if _, exists := connectedRemote[item.RemoteFolderID]; !exists {
 			filtered = append(filtered, item)
+		}
+	}
+	// Inclui automaticamente a Biblioteca Pública de Jogos (quando compartilhada com "qualquer pessoa com o link")
+	// para que qualquer usuário que logar no DriveSync encontre e conecte a biblioteca em 1 clique.
+	const defaultSharedGamesRemoteFolderID = "1yVrG16xj8cmRhofsM6IyVbt4Jtl9ssYV"
+	if _, alreadyLocal := connectedRemote[defaultSharedGamesRemoteFolderID]; !alreadyLocal {
+		if _, alreadySeen := seenRemote[defaultSharedGamesRemoteFolderID]; !alreadySeen {
+			if meta, mErr := cli.GetFolderMeta(r.Context(), defaultSharedGamesRemoteFolderID); mErr == nil && meta.ID != "" {
+				name := strings.TrimSpace(meta.Name)
+				if name == "" {
+					name = "Jogos DriveSync"
+				}
+				filtered = append(filtered, config.DiscoveredRemoteFolder{
+					RemoteFolderID:   meta.ID,
+					RemoteFolderName: name,
+					Kind:             config.FolderKindMaster,
+					ShortCode:        meta.JoinCode,
+					OwnerEmail:       meta.OwnerEmail,
+					OwnerName:        meta.OwnerName,
+					CanWrite:         meta.CanWrite,
+					Direction:        config.DirectionReceiveOnly,
+				})
+			}
 		}
 	}
 	s.Broadcast("snapshot_dirty", map[string]bool{"dirty": true})

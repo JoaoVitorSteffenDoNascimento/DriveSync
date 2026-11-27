@@ -55,6 +55,40 @@ interface StreamPageProps {
   client: DaemonClient;
   snapshot: DaemonSnapshot;
   onRefreshSnapshot: () => Promise<void>;
+  mode?: 'games' | 'stream';
+}
+
+function cleanGameTitle(name: string, relPath = ''): string {
+  const lower = name.toLowerCase();
+  if (lower.endsWith('.exe') && relPath) {
+    const parts = relPath.replace(/\\/g, '/').split('/').filter(Boolean);
+    if (
+      parts.length >= 2 &&
+      !['pc', 'windows', 'biblioteca', 'bin', 'binaries', 'win64', 'win32'].includes(
+        parts[parts.length - 2].toLowerCase(),
+      )
+    ) {
+      return parts[parts.length - 2].replace(/_/g, ' ').trim();
+    }
+  }
+  const stem = name.replace(/\.[^.]+$/, '').replace(/[-_]homebrew$/i, '');
+  return stem.replace(/[-_]+/g, ' ').trim() || name;
+}
+
+function posterPalette(platform: string): { bg: string; accent: string; tag: string } {
+  const low = (platform || '').toLowerCase();
+  if (low.includes('pc')) return { bg: '#0F172A', accent: '#0284C7', tag: 'PC' };
+  if (low.includes('doom')) return { bg: '#450A0A', accent: '#DC2626', tag: 'DOOM' };
+  if (low.includes('switch')) return { bg: '#4C0519', accent: '#E11D48', tag: 'SWITCH' };
+  if (low.includes('3ds')) return { bg: '#1E1B4B', accent: '#6366F1', tag: '3DS' };
+  if (low.includes('nds')) return { bg: '#0C4A6E', accent: '#0EA5E9', tag: 'NDS' };
+  if (low.includes('game boy')) return { bg: '#1E1B4B', accent: '#818CF8', tag: 'GBA' };
+  if (low.includes('playstation 3')) return { bg: '#0F172A', accent: '#3B82F6', tag: 'PS3' };
+  if (low.includes('playstation 2')) return { bg: '#172554', accent: '#2563EB', tag: 'PS2' };
+  if (low.includes('playstation 1')) return { bg: '#1E293B', accent: '#60A5FA', tag: 'PS1' };
+  if (low.includes('psp')) return { bg: '#111827', accent: '#64748B', tag: 'PSP' };
+  if (low.includes('gamecube')) return { bg: '#2E1065', accent: '#9333EA', tag: 'GC/WII' };
+  return { bg: '#1E293B', accent: '#3B82F6', tag: 'JOGO' };
 }
 
 type StreamSectionTab = 'streaming' | 'gamer';
@@ -109,7 +143,9 @@ export const StreamPage: React.FC<StreamPageProps> = ({
   client,
   snapshot,
   onRefreshSnapshot,
+  mode = 'games',
 }) => {
+  const isGamesMode = mode === 'games';
   const [activeTab, setActiveTab] = useState<StreamSectionTab>('streaming');
 
   const [status, setStatus] = useState<StreamStatus | null>(null);
@@ -125,7 +161,8 @@ export const StreamPage: React.FC<StreamPageProps> = ({
   const [pin, setPin] = useState<string>(snapshot.settings.streamPin || '');
   const [cacheMaxMb, setCacheMaxMb] = useState<number>(snapshot.settings.streamCacheMaxMb || 256);
 
-  const [category, setCategory] = useState<CategoryFilter>('game_iso');
+  const [category, setCategory] = useState<CategoryFilter>(isGamesMode ? 'game_iso' : 'all');
+  const [platformFilter, setPlatformFilter] = useState<string>('all');
   const [folderFilter, setFolderFilter] = useState<string>('');
   const [librarySearch, setLibrarySearch] = useState<string>('');
   const [selectedEmulatorId, setSelectedEmulatorId] = useState<string>('');
@@ -433,6 +470,34 @@ export const StreamPage: React.FC<StreamPageProps> = ({
     }
   };
 
+  const handleSharePublicLibrary = async () => {
+    const gameFolder =
+      snapshot.folders.find(
+        (f) => f.name.toLowerCase().includes('jogo') || Boolean(f.allowLargeFiles),
+      ) ?? snapshot.folders[0];
+    if (!gameFolder) {
+      setError('Conecte primeiro uma pasta de jogos na aba Pastas.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await client.shareFolder(gameFolder.id, { accessType: 'anyone', role: 'reader' });
+      const code = gameFolder.shareCode || '';
+      if (code && navigator.clipboard) {
+        await navigator.clipboard.writeText(code).catch(() => {});
+      }
+      setNotice(
+        `"${gameFolder.name}" agora está disponível (leitura) para qualquer pessoa que logar no DriveSync!${code ? ` Código copiado: ${code}` : ''}`,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   // --- Ações Gamer Live ---
 
   const handlePickGamerBasePath = async () => {
@@ -635,17 +700,32 @@ export const StreamPage: React.FC<StreamPageProps> = ({
     return Math.round((status.cacheHits / total) * 100);
   }, [status]);
 
+  const availablePlatforms = useMemo(
+    () =>
+      Array.from(
+        new Set(files.map((item) => item.platformLabel || categoryLabel(item.category))),
+      ).sort(),
+    [files],
+  );
+
   const filteredFiles = useMemo(() => {
     const q = librarySearch.trim().toLowerCase();
-    if (!q) return files;
-    return files.filter(
-      (item) =>
+    return files.filter((item) => {
+      const plat = item.platformLabel || categoryLabel(item.category);
+      if (isGamesMode && platformFilter !== 'all' && plat !== platformFilter) {
+        return false;
+      }
+      if (!q) return true;
+      const title = cleanGameTitle(item.name, item.relativePath).toLowerCase();
+      return (
+        title.includes(q) ||
         item.name.toLowerCase().includes(q) ||
-        (item.platformLabel ?? '').toLowerCase().includes(q) ||
+        plat.toLowerCase().includes(q) ||
         item.folderName.toLowerCase().includes(q) ||
-        (item.recommendedEmulator ?? '').toLowerCase().includes(q),
-    );
-  }, [files, librarySearch]);
+        (item.recommendedEmulator ?? '').toLowerCase().includes(q)
+      );
+    });
+  }, [files, librarySearch, isGamesMode, platformFilter]);
 
   const runnableEmulators = useMemo(
     () => emulators.filter((e) => e.category === 'emulator' || e.category === 'player'),
@@ -718,14 +798,27 @@ export const StreamPage: React.FC<StreamPageProps> = ({
     <div>
       <div className="page-header">
         <div>
-          <h1 className="page-title">Streaming de Rede & Jogos</h1>
+          <h1 className="page-title">
+            {isGamesMode ? 'Jogos' : 'Streaming de Rede & Mídia'}
+          </h1>
           <p className="page-subtitle">
-            Transmita ISOs e mídia pela rede via HTTP Byte-Range 206 / WebDAV ou gerencie a
-            Biblioteca Jogos (até 32 GB), perfis isolados de saves, snapshots e Kit Pendrive
-            Portátil.
+            {isGamesMode
+              ? 'Clique em qualquer capa para jogar na hora — direto da nuvem ou do computador.'
+              : 'Transmita vídeos, áudio e pastas pela rede via HTTP Byte-Range 206, WebDAV e QR Code.'}
           </p>
         </div>
         <div className="row-inline">
+          {isGamesMode && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={busy}
+              title="Libera a pasta de jogos para qualquer pessoa que logar no DriveSync (somente leitura)"
+              onClick={() => void handleSharePublicLibrary()}
+            >
+              <Link2 size={14} /> Compartilhar biblioteca
+            </button>
+          )}
           <span className={`badge ${status?.running ? 'badge-ok' : 'badge-muted'}`}>
             <Radio size={13} />
             {status?.running ? `Ativo :${status.port}` : 'Servidor parado'}
@@ -901,6 +994,186 @@ export const StreamPage: React.FC<StreamPageProps> = ({
                 Nenhum jogo encontrado neste filtro. Adicione jogos em uma pasta sincronizada ou
                 limpe a busca acima.
               </div>
+            ) : isGamesMode && category === 'game_iso' ? (
+              <>
+                {availablePlatforms.length > 1 && (
+                  <div className="row-wrap" style={{ gap: 6, marginBottom: 14 }}>
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${platformFilter === 'all' ? 'btn-primary' : ''}`}
+                      onClick={() => setPlatformFilter('all')}
+                    >
+                      Todos ({files.length})
+                    </button>
+                    {availablePlatforms.map((plat) => (
+                      <button
+                        key={plat}
+                        type="button"
+                        className={`btn btn-sm ${platformFilter === plat ? 'btn-primary' : ''}`}
+                        onClick={() => setPlatformFilter(plat)}
+                      >
+                        {plat}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fill, minmax(168px, 1fr))',
+                    gap: 16,
+                  }}
+                >
+                  {filteredFiles.map((item) => {
+                    const isCloudOnly = !item.localAvailable && item.cloudAvailable;
+                    const isBoth = item.localAvailable && item.cloudAvailable;
+                    const title = cleanGameTitle(item.name, item.relativePath);
+                    const plat = item.platformLabel || categoryLabel(item.category);
+                    const pal = posterPalette(plat);
+                    const initials =
+                      title
+                        .split(/\s+/)
+                        .slice(0, 2)
+                        .map((w) => w[0]?.toUpperCase() ?? '')
+                        .join('') || 'JG';
+                    return (
+                      <div
+                        key={`${item.folderId}:${item.relativePath}`}
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 8,
+                          background: 'var(--surface)',
+                          border: '1px solid var(--border)',
+                          borderRadius: 12,
+                          padding: 10,
+                        }}
+                      >
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleLaunch(item)}
+                          title={`Clique para jogar ${title}`}
+                          style={{
+                            border: 'none',
+                            padding: 0,
+                            background: 'transparent',
+                            textAlign: 'left',
+                            cursor: 'pointer',
+                            color: 'inherit',
+                          }}
+                        >
+                          <div
+                            style={{
+                              position: 'relative',
+                              aspectRatio: '3 / 4',
+                              borderRadius: 8,
+                              overflow: 'hidden',
+                              background: pal.bg,
+                              borderTop: `4px solid ${pal.accent}`,
+                              display: 'flex',
+                              flexDirection: 'column',
+                              justifyContent: 'space-between',
+                              padding: 10,
+                            }}
+                          >
+                            <div className="row-inline" style={{ justifyContent: 'space-between' }}>
+                              <span
+                                style={{
+                                  fontSize: 10.5,
+                                  fontWeight: 700,
+                                  color: '#E2E8F0',
+                                  background: 'rgba(15,23,42,0.75)',
+                                  padding: '2px 8px',
+                                  borderRadius: 999,
+                                }}
+                              >
+                                {pal.tag}
+                              </span>
+                              <span
+                                style={{
+                                  fontSize: 10,
+                                  fontWeight: 700,
+                                  color: '#FFFFFF',
+                                  background: isCloudOnly ? '#0284C7' : '#15803D',
+                                  padding: '2px 7px',
+                                  borderRadius: 999,
+                                }}
+                              >
+                                {isCloudOnly ? '100% Nuvem' : isBoth ? 'Local + Nuvem' : 'Local'}
+                              </span>
+                            </div>
+                            <div
+                              style={{
+                                textAlign: 'center',
+                                fontSize: 44,
+                                fontWeight: 800,
+                                color: 'rgba(255,255,255,0.16)',
+                                userSelect: 'none',
+                              }}
+                            >
+                              {initials}
+                            </div>
+                            <div
+                              style={{
+                                background: 'rgba(11,17,32,0.82)',
+                                margin: -10,
+                                padding: '8px 10px',
+                              }}
+                            >
+                              <div
+                                style={{
+                                  color: '#F8FAFC',
+                                  fontWeight: 700,
+                                  fontSize: 13.5,
+                                  lineHeight: 1.25,
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                {title}
+                              </div>
+                            </div>
+                          </div>
+                          <div style={{ marginTop: 8 }}>
+                            <div
+                              style={{
+                                fontWeight: 700,
+                                fontSize: 13.5,
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {title}
+                            </div>
+                            <div
+                              className="tabular-nums"
+                              style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}
+                            >
+                              {plat} · {formatBytes(item.sizeBytes)}
+                            </div>
+                            <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                              Pasta: {item.folderName}
+                            </div>
+                          </div>
+                        </button>
+                        {isBoth && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            disabled={busy}
+                            onClick={() => void handleMakeCloudOnly(item)}
+                          >
+                            <Cloud size={13} /> Só Nuvem
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
             ) : (
               <div style={{ maxHeight: 420, overflowY: 'auto' }}>
                 {filteredFiles.map((item) => {

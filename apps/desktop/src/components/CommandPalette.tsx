@@ -19,6 +19,7 @@ import type { DaemonClient, SearchResultItem } from '../api/daemonClient';
 export type AppNavTab =
   | 'folders'
   | 'graph'
+  | 'games'
   | 'stream'
   | 'tools'
   | 'services'
