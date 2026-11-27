@@ -186,6 +186,7 @@ func (m *Manager) InitGamerLibrary(input config.GamerInitInput) (config.GamerOve
 		filepath.Join("Biblioteca", "PSP"),
 		filepath.Join("Biblioteca", "Doom-WADs"),
 		filepath.Join("Biblioteca", "Retro"),
+		filepath.Join("Biblioteca", "PC"),
 		"Saves",
 		"Emuladores-Portateis",
 		"Freeware-OpenSource",

@@ -123,6 +123,15 @@ var knownEmulators = []emulatorSpec{
 		BuildArgs:  func(target string) []string { return []string{target} },
 	},
 	{
+		ID:         "wine",
+		Name:       "Wine (Jogos de PC Windows)",
+		Binaries:   []string{"wine", "wine64"},
+		Category:   "emulator",
+		Extensions: []string{".exe"},
+		Guide:      "Executa jogos de PC Windows (.exe) em Biblioteca/PC/<NomeDoJogo>/ direto da pasta local ou 100% na nuvem via disco virtual FUSE/WebDAV.",
+		BuildArgs:  func(target string) []string { return []string{target} },
+	},
+	{
 		ID:         "mpv",
 		Name:       "MPV Media Player",
 		Binaries:   []string{"mpv"},
@@ -238,6 +247,8 @@ func buildSampleCommand(id, bin, baseURL, webdavURL string) string {
 		return fmt.Sprintf(`%s ~/DriveSync-Stream/<pasta>/GBA/<jogo>.gba`, bin)
 	case "gzdoom":
 		return fmt.Sprintf(`%s -iwad ~/DriveSync-Stream/<pasta>/Doom-WADs/freedoom1.wad`, bin)
+	case "wine":
+		return fmt.Sprintf(`%s ~/DriveSync-Stream/<pasta>/PC/<jogo>/<jogo>.exe`, bin)
 	case "mpv":
 		return fmt.Sprintf(`%s "%s/files/<folderId>/<video>.mkv"`, bin, baseURL)
 	case "vlc":
@@ -308,6 +319,8 @@ func folderHintFromPath(relPath string) string {
 		return "doom"
 	case strings.Contains(low, "/gba/"):
 		return "gba"
+	case strings.Contains(low, "/pc/"), strings.Contains(low, "/windows/"):
+		return "pc"
 	default:
 		return ""
 	}
@@ -335,6 +348,8 @@ func PlatformLabelForPath(relPath, ext string) string {
 		return "GameCube / Wii"
 	case "doom":
 		return "DOOM / Freedoom"
+	case "pc":
+		return "PC (Windows / Wine)"
 	}
 
 	switch ext {
@@ -374,6 +389,8 @@ func PlatformLabelForPath(relPath, ext string) string {
 		return "ISO / Console"
 	case ".wad", ".ipk3", ".pk3":
 		return "DOOM / Freedoom"
+	case ".exe":
+		return "PC (Windows / Wine)"
 	case ".mkv", ".mp4", ".webm", ".avi", ".mov", ".m4v", ".ts", ".wmv":
 		return "Vídeo"
 	case ".mp3", ".flac", ".ogg", ".wav", ".aac", ".m4a", ".opus":
@@ -414,9 +431,13 @@ func SelectBestEmulatorForPath(relPath, ext string, emulators []config.EmulatorI
 		preferredOrder = append(preferredOrder, "gzdoom", "retroarch")
 	case "gba":
 		preferredOrder = append(preferredOrder, "mgba", "retroarch")
+	case "pc":
+		preferredOrder = append(preferredOrder, "wine")
 	}
 
 	switch ext {
+	case ".exe":
+		preferredOrder = append(preferredOrder, "wine")
 	case ".gba", ".gbc", ".gb":
 		preferredOrder = append(preferredOrder, "mgba", "retroarch")
 	case ".nds", ".dsi":
@@ -531,6 +552,10 @@ func LaunchEmulatorWithSaveDir(emulatorID, target, saveDir string) error {
 	}
 	cmd := exec.Command(binPath, args...)
 	cmd.Env = emulatorLaunchEnv(binPath, os.Environ())
+	if id == "wine" && !isHTTP {
+		// Jogos de PC precisam do diretório de trabalho na pasta do .exe para localizar DLLs e assets (inclusive via FUSE 100% nuvem)
+		cmd.Dir = filepath.Dir(target)
+	}
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("falha ao iniciar %s: %w", spec.Name, err)
 	}

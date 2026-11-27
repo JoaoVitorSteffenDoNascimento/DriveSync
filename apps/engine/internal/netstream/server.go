@@ -1351,6 +1351,41 @@ func (s *Server) handleShare(w http.ResponseWriter, r *http.Request) {
 
 // --- Listagem de Arquivos Streamáveis (ISOs de Jogos, Vídeos, Áudio, etc.) ---
 
+func isIgnoredWindowsHelperExe(relPath, name string) bool {
+	lowName := strings.ToLower(strings.TrimSpace(name))
+	lowPath := "/" + strings.ToLower(filepath.ToSlash(strings.TrimSpace(relPath))) + "/"
+	for _, badDir := range []string{"/_commonredist/", "/redist/", "/directx/", "/vcredist/", "/dotnet/", "/support/", "/installers/"} {
+		if strings.Contains(lowPath, badDir) {
+			return true
+		}
+	}
+	for _, prefix := range []string{
+		"unins", "uninstall", "vcredist", "vc_redist", "dxsetup", "dxwebsetup", "directx",
+		"dotnet", "crashhandler", "unitycrashhandler", "ue4prereq", "ueprereq", "redist",
+		"physx", "openal", "oalinst", "xnafx", "ndp4", "easyanticheat_setup",
+	} {
+		if strings.HasPrefix(lowName, prefix) {
+			return true
+		}
+	}
+	switch lowName {
+	case "setup.exe", "install.exe", "uninstall.exe", "config.exe", "crashreportclient.exe":
+		return true
+	}
+	return false
+}
+
+func classifyStreamFile(relPath, name, ext string) string {
+	lowExt := strings.ToLower(ext)
+	if lowExt == ".exe" {
+		if isIgnoredWindowsHelperExe(relPath, name) {
+			return "other"
+		}
+		return "game_iso"
+	}
+	return classifyStreamCategory(lowExt)
+}
+
 func classifyStreamCategory(ext string) string {
 	switch strings.ToLower(ext) {
 	case ".iso", ".chd", ".cso", ".bin", ".cue", ".rvz", ".wbfs", ".gcm", ".gcz", ".dol",
@@ -1425,7 +1460,7 @@ func (s *Server) ListStreamFiles(filterFolderID, filterCategory string) ([]confi
 			seenRel[relSlash] = struct{}{}
 
 			ext := strings.ToLower(filepath.Ext(name))
-			cat := classifyStreamCategory(ext)
+			cat := classifyStreamFile(relSlash, name, ext)
 			if filterCategory != "" && filterCategory != "all" && cat != filterCategory {
 				return nil
 			}
@@ -1469,7 +1504,7 @@ func (s *Server) ListStreamFiles(filterFolderID, filterCategory string) ([]confi
 			}
 			name := path.Base(relSlash)
 			ext := strings.ToLower(filepath.Ext(name))
-			cat := classifyStreamCategory(ext)
+			cat := classifyStreamFile(relSlash, name, ext)
 			if filterCategory != "" && filterCategory != "all" && cat != filterCategory {
 				continue
 			}

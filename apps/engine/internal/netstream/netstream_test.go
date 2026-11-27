@@ -601,3 +601,85 @@ func TestFolderAwareEmulatorSelectionAndPlatformLabels(t *testing.T) {
 		t.Fatalf("isAppImagePath não deveria marcar binário comum %q", plain)
 	}
 }
+
+func TestPCWindowsWineCloudOnlyFolderAndFilter(t *testing.T) {
+	exeBytes := bytes.Repeat([]byte("MZ-PC-GAME-"), 256)
+	pakBytes := bytes.Repeat([]byte("GAME-ASSET-PAK-"), 512)
+	fakeCloud := &fakeCloudReader{data: exeBytes}
+	srv, store, folder := setupTestStreamServer(t, fakeCloud)
+	defer srv.Stop()
+
+	pcGameDir := filepath.Join(folder.LocalPath, "Biblioteca", "PC", "MeuJogo")
+	redistDir := filepath.Join(pcGameDir, "_CommonRedist")
+	if err := os.MkdirAll(redistDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	filesToCreate := map[string][]byte{
+		"Biblioteca/PC/MeuJogo/MeuJogo.exe":               exeBytes,
+		"Biblioteca/PC/MeuJogo/assets.pak":                pakBytes,
+		"Biblioteca/PC/MeuJogo/unins000.exe":              []byte("MZ-unins"),
+		"Biblioteca/PC/MeuJogo/UnityCrashHandler64.exe":   []byte("MZ-crash"),
+		"Biblioteca/PC/MeuJogo/_CommonRedist/vcredist.exe": []byte("MZ-vcred"),
+	}
+	for rel, content := range filesToCreate {
+		abs := filepath.Join(folder.LocalPath, filepath.FromSlash(rel))
+		if err := os.WriteFile(abs, content, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.UpsertSyncedFile(db.SyncedFileRecord{
+			FolderID:      folder.ID,
+			RelativePath:  rel,
+			RemoteFileID:  "gdrive-" + filepath.Base(rel),
+			RemoteModTime: time.Now().UTC().Format(time.RFC3339),
+			LocalSize:     int64(len(content)),
+			Origin:        "local",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 1) ListStreamFiles(game_iso) deve mostrar apenas MeuJogo.exe e filtrar unins000/UnityCrashHandler/vcredist
+	items, err := srv.ListStreamFiles(folder.ID, "game_iso")
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundMain := false
+	for _, it := range items {
+		switch it.Name {
+		case "MeuJogo.exe":
+			foundMain = true
+			if it.PlatformLabel != "PC (Windows / Wine)" {
+				t.Fatalf("esperava PlatformLabel 'PC (Windows / Wine)', obtido %q", it.PlatformLabel)
+			}
+		case "unins000.exe", "UnityCrashHandler64.exe", "vcredist.exe":
+			t.Fatalf("executável auxiliar %q não deveria aparecer na Biblioteca de Jogos", it.Name)
+		}
+	}
+	if !foundMain {
+		t.Fatalf("MeuJogo.exe não apareceu na Biblioteca de Jogos: %+v", items)
+	}
+
+	// 2) SelectBestEmulatorForPath deve escolher Wine para .exe
+	emu, err := SelectBestEmulatorForPath("Biblioteca/PC/MeuJogo/MeuJogo.exe", ".exe", []config.EmulatorInfo{
+		{ID: "wine", Name: "Wine (Jogos de PC Windows)", Installed: true, Category: "emulator", Extensions: []string{".exe"}},
+	})
+	if err != nil || emu.ID != "wine" {
+		t.Fatalf("SelectBestEmulatorForPath(.exe) esperava wine, obtido %+v err=%v", emu, err)
+	}
+
+	// 3) SetFileCloudOnly no .exe deve liberar tanto o .exe quanto assets.pak (pasta inteira do jogo 100% nuvem!)
+	res, err := srv.SetFileCloudOnly(folder.ID, "Biblioteca/PC/MeuJogo/MeuJogo.exe")
+	if err != nil {
+		t.Fatalf("SetFileCloudOnly falhou: %v", err)
+	}
+	if res.FreedBytes < int64(len(exeBytes)+len(pakBytes)) {
+		t.Fatalf("esperava liberar .exe + assets.pak (>= %d bytes), liberou %d", len(exeBytes)+len(pakBytes), res.FreedBytes)
+	}
+	if _, err := os.Stat(filepath.Join(pcGameDir, "assets.pak")); !os.IsNotExist(err) {
+		t.Fatalf("esperava assets.pak removido localmente após SetFileCloudOnly no .exe")
+	}
+	syncedAfter, _ := store.GetSyncedFiles(folder.ID)
+	if !syncedAfter["Biblioteca/PC/MeuJogo/assets.pak"].IgnoredLocalDelete {
+		t.Fatal("esperava assets.pak marcado com IgnoredLocalDelete=true")
+	}
+}

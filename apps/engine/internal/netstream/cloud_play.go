@@ -427,6 +427,48 @@ func (s *Server) SetFileCloudOnly(folderID, relativePath string) (config.StreamC
 		}
 	}
 
+	// Para jogos de PC (.exe) em subpasta própria (ex.: Biblioteca/PC/MeuJogo/game.exe),
+	// libera também os arquivos irmãos já sincronizados na mesma pasta do jogo (DLLs, texturas, áudio)
+	// para que o jogo inteiro ocupe 0 bytes locais e rode 100% do disco virtual FUSE da nuvem.
+	if strings.EqualFold(filepath.Ext(relPath), ".exe") {
+		gameDir := strings.Trim(path.Dir(relPath), "/")
+		lowDir := strings.ToLower(gameDir)
+		isDedicatedSubdir := gameDir != "" && gameDir != "." &&
+			lowDir != "biblioteca" && lowDir != "biblioteca/pc" && lowDir != "pc" &&
+			strings.Contains(gameDir, "/")
+		if isDedicatedSubdir {
+			prefix := gameDir + "/"
+			for sibRel, sibRec := range synced {
+				if sibRel == relPath || !strings.HasPrefix(sibRel, prefix) {
+					continue
+				}
+				if strings.TrimSpace(sibRec.RemoteFileID) == "" || sibRec.DeletedOnRemote {
+					continue
+				}
+				sibAbs, sErr := resolveSafeLocalFile(folder.LocalPath, sibRel)
+				if sErr != nil {
+					continue
+				}
+				var sibSize int64
+				if stInfo, stErr := os.Stat(sibAbs); stErr == nil && !stInfo.IsDir() {
+					sibSize = stInfo.Size()
+					if sibRec.LocalSize <= 0 {
+						sibRec.LocalSize = sibSize
+					}
+				}
+				sibRec.IgnoredLocalDelete = true
+				if err := s.store.UpsertSyncedFile(sibRec); err != nil {
+					continue
+				}
+				if sibSize > 0 {
+					if err := os.Remove(sibAbs); err == nil {
+						freed += sibSize
+					}
+				}
+			}
+		}
+	}
+
 	_ = s.store.AddActivity(config.ActivityEvent{
 		FolderID:      folder.ID,
 		FolderName:    folder.Name,
