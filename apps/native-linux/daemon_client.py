@@ -198,6 +198,8 @@ class DaemonClient:
                     raw = resp.read().decode("utf-8", errors="replace").strip()
                     return json.loads(raw) if raw else {}
             except urllib.error.HTTPError as exc:
+                if exc.code == 401 and attempt == 0 and self._reload_daemon_endpoint():
+                    continue
                 err_body = exc.read().decode("utf-8", errors="replace")
                 msg = f"Erro HTTP {exc.code}"
                 try:
