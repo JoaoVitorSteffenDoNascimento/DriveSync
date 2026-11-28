@@ -20,31 +20,11 @@ func (s *Server) registerWebUIRoutes(mux *http.ServeMux) {
 	}
 	fileServer := http.FileServer(http.FS(sub))
 
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/ws" || r.URL.Path == "/health" {
-			http.NotFound(w, r)
-			return
-		}
-		cleanPath := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
-		if cleanPath != "" && cleanPath != "index.html" {
-			if f, openErr := sub.Open(cleanPath); openErr == nil {
-				_ = f.Close()
-				fileServer.ServeHTTP(w, r)
-				return
-			}
-		}
-
-		raw, readErr := fs.ReadFile(sub, "index.html")
-		if readErr != nil {
-			http.Error(w, "interface web indisponível", http.StatusNotFound)
-			return
-		}
+	mux.HandleFunc("/drivesync-bridge.js", func(w http.ResponseWriter, r *http.Request) {
 		tokJSON, _ := json.Marshal(s.token)
 		platJSON, _ := json.Marshal(runtime.GOOS)
 		archJSON, _ := json.Marshal(runtime.GOARCH)
-
-		bridgeScript := `<script>
-(function(){
+		js := `(function(){
   if (window.driveSyncDesktop) return;
   var tok = ` + string(tokJSON) + `;
   window.driveSyncDesktop = {
@@ -66,10 +46,32 @@ func (s *Server) registerWebUIRoutes(mux *http.ServeMux) {
     onUpdateAvailable: function(){ return function(){}; },
     uninstallApp: async function(){ return { started: false, detail: 'Remova a pasta de instalação do DriveSync.' }; }
   };
-})();
-</script>`
+})();`
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write([]byte(js))
+	})
 
-		html := strings.Replace(string(raw), "</head>", bridgeScript+"\n</head>", 1)
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/ws" || r.URL.Path == "/health" {
+			http.NotFound(w, r)
+			return
+		}
+		cleanPath := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+		if cleanPath != "" && cleanPath != "index.html" {
+			if f, openErr := sub.Open(cleanPath); openErr == nil {
+				_ = f.Close()
+				fileServer.ServeHTTP(w, r)
+				return
+			}
+		}
+
+		raw, readErr := fs.ReadFile(sub, "index.html")
+		if readErr != nil {
+			http.Error(w, "interface web indisponível", http.StatusNotFound)
+			return
+		}
+		html := strings.Replace(string(raw), "<script type=\"module\"", "<script src=\"/drivesync-bridge.js\"></script>\n    <script type=\"module\"", 1)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write([]byte(html))
