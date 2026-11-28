@@ -754,9 +754,19 @@ func checkEmulatorPrerequisites(emulatorID string) error {
 			return fmt.Errorf("DuckStation precisa de uma BIOS do PlayStation 1 (ex.: scph5501.bin) em %s", dirs[0])
 		}
 	case "rpcs3":
-		flashDir := filepath.Join(home, ".config", "rpcs3", "dev_flash")
-		if entries, err := os.ReadDir(flashDir); err != nil || len(entries) == 0 {
-			return fmt.Errorf("RPCS3 precisa do firmware oficial do PS3 (PS3UPDAT.PUP) instalado via Arquivo > Instalar Firmware (pasta %s vazia)", flashDir)
+		flashDirs := []string{
+			filepath.Join(home, ".var", "app", "net.rpcs3.RPCS3", "config", "rpcs3", "dev_flash"),
+			filepath.Join(home, ".config", "rpcs3", "dev_flash"),
+		}
+		installed := false
+		for _, fd := range flashDirs {
+			if entries, err := os.ReadDir(fd); err == nil && len(entries) > 0 {
+				installed = true
+				break
+			}
+		}
+		if !installed {
+			return fmt.Errorf("RPCS3 precisa do firmware oficial do PS3 (PS3UPDAT.PUP) instalado via File > Install Firmware")
 		}
 	}
 	return nil
