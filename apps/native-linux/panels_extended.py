@@ -2337,6 +2337,10 @@ def _render_gamer_live_subtab(win: Any, box: Gtk.Box) -> Callable[[], None]:
             "targetDir": target_dir,
             "includeSeed": bool(usb_seed_chk.get_active()),
             "includeSaves": bool(usb_saves_chk.get_active()),
+            "includeEmulators": True,
+            "includeFirmwareBios": True,
+            "includeCovers": True,
+            "includeNativeUI": True,
         }
         lib_name = usb_lib_entry.get_text().strip()
         if lib_name:

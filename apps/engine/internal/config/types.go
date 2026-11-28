@@ -1006,14 +1006,18 @@ type GamerInitInput struct {
 
 // UsbKitRequest configura a geração do Kit Pendrive Portátil.
 type UsbKitRequest struct {
-	TargetDir    string `json:"targetDir"`
-	LibraryName  string `json:"libraryName,omitempty"`
-	ShareCode    string `json:"shareCode,omitempty"`
-	DriveLink    string `json:"driveLink,omitempty"`
-	IncludeSeed  bool   `json:"includeSeed"`
-	IncludeSaves bool   `json:"includeSaves"`
-	MaxSeedBytes int64  `json:"maxSeedBytes,omitempty"`
-	BinariesDir  string `json:"binariesDir,omitempty"`
+	TargetDir           string `json:"targetDir"`
+	LibraryName         string `json:"libraryName,omitempty"`
+	ShareCode           string `json:"shareCode,omitempty"`
+	DriveLink           string `json:"driveLink,omitempty"`
+	IncludeSeed         bool   `json:"includeSeed"`
+	IncludeSaves        bool   `json:"includeSaves"`
+	IncludeEmulators    bool   `json:"includeEmulators,omitempty"`
+	IncludeFirmwareBios bool   `json:"includeFirmwareBios,omitempty"`
+	IncludeCovers       bool   `json:"includeCovers,omitempty"`
+	IncludeNativeUI     bool   `json:"includeNativeUI,omitempty"`
+	MaxSeedBytes        int64  `json:"maxSeedBytes,omitempty"`
+	BinariesDir         string `json:"binariesDir,omitempty"`
 }
 
 // UsbKitResult descreve os artefatos gerados para o Kit Pendrive Portátil.
@@ -1022,6 +1026,9 @@ type UsbKitResult struct {
 	ManifestPath     string   `json:"manifestPath"`
 	ScriptsCreated   []string `json:"scriptsCreated"`
 	BinariesCopied   []string `json:"binariesCopied"`
+	EmulatorsCopied  []string `json:"emulatorsCopied,omitempty"`
+	RuntimePacks     []string `json:"runtimePacks,omitempty"`
+	CoversCopied     int      `json:"coversCopied,omitempty"`
 	SeedFilesCopied  int      `json:"seedFilesCopied"`
 	SeedBytesCopied  int64    `json:"seedBytesCopied"`
 	SeedSkippedCount int      `json:"seedSkippedCount,omitempty"`

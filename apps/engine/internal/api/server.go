@@ -144,6 +144,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/github/disconnect", s.withAuth(s.handleGitHubDisconnect))
 	mux.HandleFunc("/api/github/repos", s.withAuth(s.handleGitHubRepos))
 	s.registerExtendedRoutes(mux)
+	s.registerWebUIRoutes(mux)
 	return mux
 }
 
