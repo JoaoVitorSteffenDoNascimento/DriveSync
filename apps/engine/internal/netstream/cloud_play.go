@@ -404,18 +404,24 @@ func (s *Server) PlayItem(ctx context.Context, in config.StreamPlayInput, defaul
 			if !cloudAvailable {
 				return config.StreamPlayResult{}, errors.New("este arquivo ainda não foi sincronizado com o Google Drive")
 			}
+			// Ryujinx abre homebrews .nro/.nso com FileAccess.ReadWrite (O_RDWR em ProcessLoader.LoadNxo),
+			// o que falha com EROFS em montagens FUSE --read-only; para esses arquivos pequenos usamos o cache efêmero gravável.
+			preferEphemeralRW := chosen.ID == "ryujinx" && (ext == ".nro" || ext == ".nso")
+
 			// Tenta 1º o disco virtual FUSE somente-leitura via WebDAV (streaming real por blocos sem ocupar espaço na pasta!)
-			if mountDir, mErr := s.EnsureCloudMount(ctx, folder.ID); mErr == nil {
-				candidate := filepath.Join(mountDir, folder.ID, filepath.FromSlash(relPath))
-				if info, stErr := os.Stat(candidate); stErr == nil && !info.IsDir() {
-					target = candidate
-					mode = "cloud_fuse"
-					// Jogos de PC (.exe via Wine) costumam gravar saves e .ini na própria pasta do executável.
-					// Cria um overlay leve via symlinks (0 bytes de assets copiados) para permitir gravação local
-					// enquanto todos os arquivos pesados continuam sendo lidos 100% da nuvem pelo FUSE.
-					if chosen.ID == "wine" {
-						if workExe, wErr := s.prepareWritableCloudGameWorkdir(folder.ID, relPath, candidate); wErr == nil && workExe != "" {
-							target = workExe
+			if !preferEphemeralRW {
+				if mountDir, mErr := s.EnsureCloudMount(ctx, folder.ID); mErr == nil {
+					candidate := filepath.Join(mountDir, folder.ID, filepath.FromSlash(relPath))
+					if info, stErr := os.Stat(candidate); stErr == nil && !info.IsDir() {
+						target = candidate
+						mode = "cloud_fuse"
+						// Jogos de PC (.exe via Wine) costumam gravar saves e .ini na própria pasta do executável.
+						// Cria um overlay leve via symlinks (0 bytes de assets copiados) para permitir gravação local
+						// enquanto todos os arquivos pesados continuam sendo lidos 100% da nuvem pelo FUSE.
+						if chosen.ID == "wine" {
+							if workExe, wErr := s.prepareWritableCloudGameWorkdir(folder.ID, relPath, candidate); wErr == nil && workExe != "" {
+								target = workExe
+							}
 						}
 					}
 				}
