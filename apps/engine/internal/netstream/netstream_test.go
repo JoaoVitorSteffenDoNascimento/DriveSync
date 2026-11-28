@@ -685,3 +685,77 @@ func TestPCWindowsWineCloudOnlyFolderAndFilter(t *testing.T) {
 		t.Fatal("esperava assets.pak marcado com IgnoredLocalDelete=true")
 	}
 }
+
+func TestWritableCloudGameWorkdirAndWineDLLOverrides(t *testing.T) {
+	dataDir := t.TempDir()
+	srv := &Server{dataDir: dataDir}
+
+	cloudDir := filepath.Join(t.TempDir(), "gamedata")
+	if err := os.MkdirAll(filepath.Join(cloudDir, "data"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cloudExe := filepath.Join(cloudDir, "dmc3se.exe")
+	if err := os.WriteFile(cloudExe, []byte("MZ-dummy-exe"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cloudDir, "dinput8.dll"), []byte("dll"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cloudDir, "DMC3SE.ini"), []byte("[WINDOW_STATE]\nScreenWidth=640\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cloudDir, "data", "GData.pak"), []byte("big-pak"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	workExe, err := srv.prepareWritableCloudGameWorkdir("folder-1", "Biblioteca/PC/DMC3/gamedata/dmc3se.exe", cloudExe)
+	if err != nil {
+		t.Fatalf("prepareWritableCloudGameWorkdir falhou: %v", err)
+	}
+	workDir := filepath.Dir(workExe)
+
+	// .exe e pasta data devem ser symlinks apontando para o FUSE (0 bytes copiados)
+	if fi, err := os.Lstat(workExe); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("esperava symlink para dmc3se.exe, err=%v mode=%v", err, fi)
+	}
+	if fi, err := os.Lstat(filepath.Join(workDir, "data")); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("esperava symlink para pasta data/, err=%v", err)
+	}
+
+	// DMC3SE.ini deve ser arquivo regular gravável (cópia leve) e preservado em execuções futuras
+	iniPath := filepath.Join(workDir, "DMC3SE.ini")
+	if fi, err := os.Lstat(iniPath); err != nil || fi.Mode()&os.ModeSymlink != 0 {
+		t.Fatalf("esperava DMC3SE.ini como arquivo regular gravável, err=%v", err)
+	}
+	if err := os.WriteFile(iniPath, []byte("[WINDOW_STATE]\nScreenWidth=1280\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Simula criação de save0.sav pelo jogo
+	savePath := filepath.Join(workDir, "save0.sav")
+	if err := os.WriteFile(savePath, []byte("SAVE-DATA"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2ª execução não deve sobrescrever nem o .ini editado nem o save0.sav
+	if _, err := srv.prepareWritableCloudGameWorkdir("folder-1", "Biblioteca/PC/DMC3/gamedata/dmc3se.exe", cloudExe); err != nil {
+		t.Fatalf("2ª chamada prepareWritableCloudGameWorkdir falhou: %v", err)
+	}
+	gotIni, _ := os.ReadFile(iniPath)
+	if !strings.Contains(string(gotIni), "1280") {
+		t.Fatalf("DMC3SE.ini editado foi sobrescrito: %q", string(gotIni))
+	}
+	if gotSave, err := os.ReadFile(savePath); err != nil || string(gotSave) != "SAVE-DATA" {
+		t.Fatalf("save0.sav não foi preservado: err=%v data=%q", err, string(gotSave))
+	}
+
+	// detectLocalWineDLLOverrides deve detectar dinput8.dll
+	overrides := detectLocalWineDLLOverrides(workDir)
+	if overrides != "dinput8=n,b" {
+		t.Fatalf("esperava 'dinput8=n,b', obtido %q", overrides)
+	}
+
+	// isWinePrefixHealthy deve rejeitar prefixo vazio/corrompido
+	if isWinePrefixHealthy(t.TempDir()) {
+		t.Fatal("esperava isWinePrefixHealthy=false para prefixo vazio")
+	}
+}

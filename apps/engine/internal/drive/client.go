@@ -40,9 +40,10 @@ type cachedDirEntry struct {
 }
 
 type GoogleDriveClient struct {
-	httpClient *http.Client
-	apiBaseURL string
-	uploadURL  string
+	httpClient    *http.Client
+	baseTransport *http.Transport
+	apiBaseURL    string
+	uploadURL     string
 
 	dirMu    sync.RWMutex
 	dirCache map[string]cachedDirEntry
@@ -65,13 +66,18 @@ func NewGoogleDriveClient(ts oauth2.TokenSource) *GoogleDriveClient {
 			}
 			return conn, nil
 		},
-		ForceAttemptHTTP2:     true,
+		ForceAttemptHTTP2: true,
+		HTTP2: &http.HTTP2Config{
+			SendPingTimeout:  10 * time.Second,
+			PingTimeout:      5 * time.Second,
+			WriteByteTimeout: 15 * time.Second,
+		},
 		MaxIdleConns:          64,
 		MaxIdleConnsPerHost:   32,
 		MaxConnsPerHost:       32,
-		IdleConnTimeout:       120 * time.Second,
+		IdleConnTimeout:       60 * time.Second,
 		TLSHandshakeTimeout:   10 * time.Second,
-		ResponseHeaderTimeout: 60 * time.Second,
+		ResponseHeaderTimeout: 20 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
 		ReadBufferSize:        64 * 1024,
 		WriteBufferSize:       64 * 1024,
@@ -83,9 +89,10 @@ func NewGoogleDriveClient(ts oauth2.TokenSource) *GoogleDriveClient {
 				Base:   baseTransport,
 			},
 		},
-		apiBaseURL: "https://www.googleapis.com/drive/v3",
-		uploadURL:  "https://www.googleapis.com/upload/drive/v3",
-		dirCache:   make(map[string]cachedDirEntry),
+		baseTransport: baseTransport,
+		apiBaseURL:    "https://www.googleapis.com/drive/v3",
+		uploadURL:     "https://www.googleapis.com/upload/drive/v3",
+		dirCache:      make(map[string]cachedDirEntry),
 	}
 }
 
@@ -245,6 +252,14 @@ func (c *GoogleDriveClient) doRequestWithRetry(ctx context.Context, buildReq fun
 		resp, err := c.httpClient.Do(req)
 		if err == nil && !isRetryableStatus(resp.StatusCode) {
 			return resp, nil
+		}
+		if err != nil {
+			// Fecha conexões idle/meia-abertas (ex.: troca de IP/Wi-Fi em HTTP/2) para forçar novo socket na tentativa seguinte.
+			if c.baseTransport != nil {
+				c.baseTransport.CloseIdleConnections()
+			} else if c.httpClient != nil {
+				c.httpClient.CloseIdleConnections()
+			}
 		}
 		if attempt == maxAttempts-1 {
 			if err != nil {

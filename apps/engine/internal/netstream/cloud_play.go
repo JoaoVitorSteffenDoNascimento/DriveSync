@@ -2,6 +2,8 @@ package netstream
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -54,6 +56,9 @@ func (s *Server) EnsureCloudMount(ctx context.Context, expectedFolderID string) 
 		return "", fmt.Errorf("falha ao criar diretório de montagem virtual: %w", err)
 	}
 
+	vfsCacheDir := filepath.Join(s.dataDir, "rclone-vfs-cache")
+	_ = os.MkdirAll(vfsCacheDir, 0o700)
+
 	args := []string{
 		"mount",
 		":webdav:",
@@ -61,11 +66,14 @@ func (s *Server) EnsureCloudMount(ctx context.Context, expectedFolderID string) 
 		"--webdav-url", st.WebDAVURL,
 		"--webdav-vendor", "other",
 		"--read-only",
-		"--vfs-cache-mode", "minimal",
-		"--vfs-read-chunk-size", "256K",
-		"--vfs-read-chunk-size-limit", "4M",
-		"--buffer-size", "4M",
-		"--dir-cache-time", "10s",
+		"--vfs-cache-mode", "full",
+		"--cache-dir", vfsCacheDir,
+		"--vfs-cache-max-size", "512M",
+		"--vfs-cache-max-age", "1h",
+		"--vfs-read-chunk-size", "1M",
+		"--vfs-read-chunk-size-limit", "16M",
+		"--buffer-size", "16M",
+		"--dir-cache-time", "30s",
 		"--poll-interval", "0",
 	}
 	s.mu.RLock()
@@ -161,6 +169,77 @@ func (s *Server) unmountCloudDrive() {
 	s.mountMu.Lock()
 	defer s.mountMu.Unlock()
 	s.unmountCloudDriveLocked()
+}
+
+// prepareWritableCloudGameWorkdir cria um diretório de trabalho gravável leve para jogos de PC (.exe)
+// rodando a partir do disco virtual FUSE somente-leitura:
+// - Arquivos pesados (.exe, .dll, .pak, pastas de assets) viram symlinks apontando para o FUSE (0 bytes copiados).
+// - Arquivos pequenos de configuração na raiz (.ini, .cfg, .json, .xml <= 256 KiB) são copiados na 1ª execução
+//   para que o jogo possa salvar opções/resolução sem erro EROFS.
+// - Saves criados pelo jogo (ex.: save0.sav) permanecem preservados localmente nesse diretório gravável.
+func (s *Server) prepareWritableCloudGameWorkdir(folderID, relPath, cloudExePath string) (string, error) {
+	if runtime.GOOS == "windows" {
+		return cloudExePath, nil
+	}
+	cloudGameDir := filepath.Dir(cloudExePath)
+	entries, err := os.ReadDir(cloudGameDir)
+	if err != nil {
+		return "", err
+	}
+
+	key := folderID + "|" + path.Dir(relPath)
+	sum := sha256.Sum256([]byte(key))
+	workDir := filepath.Join(s.dataDir, "cloud-work", hex.EncodeToString(sum[:8]))
+	if err := os.MkdirAll(workDir, 0o700); err != nil {
+		return "", err
+	}
+
+	for _, ent := range entries {
+		name := ent.Name()
+		src := filepath.Join(cloudGameDir, name)
+		dst := filepath.Join(workDir, name)
+
+		// Se já existe um arquivo regular ou diretório local (ex.: config editada ou save), preserva intacto.
+		if linfo, lErr := os.Lstat(dst); lErr == nil {
+			if linfo.Mode()&os.ModeSymlink == 0 {
+				continue
+			}
+			// Atualiza symlink apenas se o destino mudou (ex.: mudança de porta/mountDir)
+			if curTarget, rErr := os.Readlink(dst); rErr == nil && curTarget == src {
+				continue
+			}
+			_ = os.Remove(dst)
+		}
+
+		if !ent.IsDir() && isSmallWritableGameConfig(name) {
+			if info, iErr := ent.Info(); iErr == nil && info.Size() > 0 && info.Size() <= 256*1024 {
+				if data, rErr := os.ReadFile(src); rErr == nil {
+					if wErr := os.WriteFile(dst, data, 0o600); wErr == nil {
+						continue
+					}
+				}
+			}
+		}
+
+		if err := os.Symlink(src, dst); err != nil {
+			return "", err
+		}
+	}
+
+	workExe := filepath.Join(workDir, filepath.Base(cloudExePath))
+	if _, err := os.Stat(workExe); err != nil {
+		return "", err
+	}
+	return workExe, nil
+}
+
+func isSmallWritableGameConfig(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".ini", ".cfg", ".conf", ".json", ".xml":
+		return true
+	default:
+		return false
+	}
 }
 
 // materializeCloudEphemeral é o fallback automático caso FUSE/rclone não esteja disponível:
@@ -331,6 +410,14 @@ func (s *Server) PlayItem(ctx context.Context, in config.StreamPlayInput, defaul
 				if info, stErr := os.Stat(candidate); stErr == nil && !info.IsDir() {
 					target = candidate
 					mode = "cloud_fuse"
+					// Jogos de PC (.exe via Wine) costumam gravar saves e .ini na própria pasta do executável.
+					// Cria um overlay leve via symlinks (0 bytes de assets copiados) para permitir gravação local
+					// enquanto todos os arquivos pesados continuam sendo lidos 100% da nuvem pelo FUSE.
+					if chosen.ID == "wine" {
+						if workExe, wErr := s.prepareWritableCloudGameWorkdir(folder.ID, relPath, candidate); wErr == nil && workExe != "" {
+							target = workExe
+						}
+					}
 				}
 			}
 			// Fallback automático se FUSE/rclone não estiver disponível no sistema

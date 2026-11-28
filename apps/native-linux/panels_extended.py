@@ -232,10 +232,36 @@ _COVER_FAILED: set[str] = set()
 _POSTER_W = 160
 _POSTER_H = 236
 
-_KNOWN_OPEN_COVER_URLS: dict[str, str] = {
-    "freedoom": "https://freedoom.github.io/img/freedoom_logo.png",
-    "2048": "https://upload.wikimedia.org/wikipedia/commons/thumb/1/18/2048_logo.svg/512px-2048_logo.svg.png",
-    "craftus": "https://upload.wikimedia.org/wikipedia/commons/thumb/f/fb/Minetest_logo.svg/512px-Minetest_logo.svg.png",
+_KNOWN_OPEN_COVER_URLS: dict[str, list[str]] = {
+    "freedoom phase 1": [
+        "https://raw.githubusercontent.com/freedoom/freedoom/master/graphics/titlepic/titlepic.png",
+        "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/2280/library_600x900.jpg",
+    ],
+    "freedoom phase 2": [
+        "https://raw.githubusercontent.com/freedoom/freedoom/master/graphics/titlepic/freedm_titlepic.png",
+        "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/2300/library_600x900.jpg",
+    ],
+    "freedoom": [
+        "https://raw.githubusercontent.com/freedoom/freedoom/master/graphics/titlepic/titlepic.png",
+        "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/2280/library_600x900.jpg",
+    ],
+    "openlara": [
+        "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/2478970/library_600x900.jpg",
+    ],
+    "cpymo": [
+        "https://raw.githubusercontent.com/Strrationalism/CPyMO/main/cpymo-backends/sdl2/pymo-icon-switch.jpg",
+        "https://raw.githubusercontent.com/Strrationalism/CPyMO/main/cpymo-backends/3ds/banner.png",
+    ],
+    "craftus": [
+        "https://raw.githubusercontent.com/RSDuck/craftus_reloaded/master/icon/craftusreloaded.png",
+    ],
+    "ee core": [
+        "https://raw.githubusercontent.com/ps2homebrew/Open-PS2-Loader/master/gfx/cover.png",
+        "https://raw.githubusercontent.com/ps2homebrew/Open-PS2-Loader/master/gfx/logo.png",
+    ],
+    "2048": [
+        "https://upload.wikimedia.org/wikipedia/commons/thumb/1/18/2048_logo.svg/512px-2048_logo.svg.png",
+    ],
 }
 
 
@@ -272,8 +298,25 @@ def _slugify_cover_key(title: str) -> str:
 
 
 def _load_pixbuf_cover(path: Path) -> Any:
+    """Carrega a capa em 2:3 (_POSTER_W x _POSTER_H) usando aspect-fill + center-crop sem distorcer."""
     try:
-        return GdkPixbuf.Pixbuf.new_from_file_at_scale(str(path), _POSTER_W, _POSTER_H, False)
+        src = GdkPixbuf.Pixbuf.new_from_file(str(path))
+        if src is None:
+            return None
+        sw, sh = src.get_width(), src.get_height()
+        if sw <= 0 or sh <= 0:
+            return None
+        scale = max(_POSTER_W / sw, _POSTER_H / sh)
+        nw = max(_POSTER_W, int(round(sw * scale)))
+        nh = max(_POSTER_H, int(round(sh * scale)))
+        scaled = src.scale_simple(nw, nh, GdkPixbuf.InterpType.BILINEAR)
+        if scaled is None:
+            return GdkPixbuf.Pixbuf.new_from_file_at_scale(str(path), _POSTER_W, _POSTER_H, False)
+        ox = max(0, (nw - _POSTER_W) // 2)
+        oy = max(0, (nh - _POSTER_H) // 2)
+        cw = min(_POSTER_W, nw - ox)
+        ch = min(_POSTER_H, nh - oy)
+        return scaled.new_subpixbuf(ox, oy, cw, ch)
     except Exception:
         return None
 
@@ -332,38 +375,80 @@ def _find_cached_or_local_cover(title: str, local_path: str = "") -> Path | None
     return None
 
 
+def _save_verified_cover_bytes(slug: str, data: bytes, url_hint: str = "") -> Path | None:
+    if len(data) < 512:
+        return None
+    ext = ".jpg"
+    low_u = url_hint.lower().split("?", 1)[0]
+    if low_u.endswith(".png") or data[:8] == b"\x89PNG\r\n\x1a\n":
+        ext = ".png"
+    elif low_u.endswith(".webp") or data[:4] == b"RIFF":
+        ext = ".webp"
+    dest = _COVER_CACHE_DIR / f"{slug}{ext}"
+    tmp = _COVER_CACHE_DIR / f".{slug}.tmp{ext}"
+    try:
+        tmp.write_bytes(data)
+        if _load_pixbuf_cover(tmp) is None:
+            tmp.unlink(missing_ok=True)
+            return None
+        tmp.replace(dest)
+        return dest
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        return None
+
+
+def _clean_cover_search_term(title: str) -> str:
+    s = re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", title.lower())
+    s = re.sub(
+        r"\b(for nintendo switch|nintendo switch|classic|homebrew|reloaded|special edition|"
+        r"ds|3ds|gba|nds|psp|ps1|ps2|ps3|switch|wii|pc|opti|lite|usa|eur|jpn|rev\s*\d+|v\d+(\.\d+)*)\b",
+        " ",
+        s,
+    )
+    s = re.sub(r"\s+", " ", s).strip()
+    return s or title.strip()
+
+
 def _download_cover_art_sync(title: str) -> Path | None:
-    """Busca capa vertical oficial (Steam 600x900 ou arte open-source) e salva no cache local."""
+    """Busca capa oficial (open-source/homebrew, Steam 600x900 ou Wikipedia) e salva no cache local."""
     slug = _slugify_cover_key(title)
     _COVER_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    ua = {"User-Agent": "DriveSync-CoverArt/0.8"}
+    ua = {"User-Agent": "DriveSync/0.8 (https://github.com/drivesync; contact@drivesync.local)"}
 
-    # 1) Jogos open-source conhecidos
+    # 1) Jogos open-source / homebrews conhecidos (match mais específico primeiro)
     low = title.lower()
-    for kw, url in _KNOWN_OPEN_COVER_URLS.items():
+    for kw in sorted(_KNOWN_OPEN_COVER_URLS.keys(), key=len, reverse=True):
         if kw in low:
-            dest = _COVER_CACHE_DIR / f"{slug}.png"
-            try:
-                req = urllib.request.Request(url, headers=ua)
-                with urllib.request.urlopen(req, timeout=8) as r:
-                    data = r.read()
-                if len(data) > 1024:
-                    dest.write_bytes(data)
-                    return dest
-            except Exception:
-                pass
+            for url in _KNOWN_OPEN_COVER_URLS[kw]:
+                try:
+                    req = urllib.request.Request(url, headers=ua)
+                    with urllib.request.urlopen(req, timeout=8) as r:
+                        data = r.read()
+                    saved = _save_verified_cover_bytes(slug, data, url)
+                    if saved is not None:
+                        return saved
+                except Exception:
+                    continue
 
     # 2) Busca capa vertical oficial na Steam Store (sem API key)
-    search_term = re.sub(r"\b(classic|ds|3ds|gba|switch|pc|opti|special edition|lite|v\d+)\b", "", low).strip() or title
+    search_term = _clean_cover_search_term(title)
     try:
         q = urllib.parse.quote(search_term)
-        req = urllib.request.Request(
-            f"https://store.steampowered.com/api/storesearch/?term={q}&l=portuguese&cc=BR",
-            headers=ua,
-        )
-        with urllib.request.urlopen(req, timeout=8) as r:
-            payload = json.loads(r.read().decode("utf-8", errors="replace"))
-        items = payload.get("items") or []
+        items: list[dict[str, Any]] = []
+        for lang_qs in ("l=portuguese&cc=BR", "l=english&cc=US"):
+            try:
+                req = urllib.request.Request(
+                    f"https://store.steampowered.com/api/storesearch/?term={q}&{lang_qs}",
+                    headers=ua,
+                )
+                with urllib.request.urlopen(req, timeout=8) as r:
+                    payload = json.loads(r.read().decode("utf-8", errors="replace"))
+                items = payload.get("items") or []
+                if items:
+                    break
+            except Exception:
+                continue
         # Ignora soundtracks/OST/artbooks/DLCs para sempre pegar a capa real do jogo
         picked = next(
             (
@@ -385,12 +470,40 @@ def _download_cover_art_sync(title: str) -> Path | None:
                 urls.append(str(picked["tiny_image"]))
             for u in urls:
                 try:
-                    r2 = urllib.request.urlopen(urllib.request.Request(u, headers=ua), timeout=8)
-                    img_bytes = r2.read()
-                    if len(img_bytes) > 2048:
-                        dest = _COVER_CACHE_DIR / f"{slug}.jpg"
-                        dest.write_bytes(img_bytes)
-                        return dest
+                    with urllib.request.urlopen(urllib.request.Request(u, headers=ua), timeout=8) as r2:
+                        img_bytes = r2.read()
+                    saved = _save_verified_cover_bytes(slug, img_bytes, u)
+                    if saved is not None:
+                        return saved
+                except Exception:
+                    continue
+    except Exception:
+        pass
+
+    # 3) Fallback automático via Wikipedia REST API (jogos exclusivos de consoles não listados na Steam)
+    try:
+        for wiki_q in (f"{search_term} video game", search_term):
+            q = urllib.parse.quote(wiki_q)
+            req = urllib.request.Request(
+                f"https://en.wikipedia.org/w/api.php?action=opensearch&search={q}&limit=3&format=json",
+                headers=ua,
+            )
+            with urllib.request.urlopen(req, timeout=8) as r:
+                arr = json.loads(r.read().decode("utf-8", errors="replace"))
+            titles = arr[1] if isinstance(arr, list) and len(arr) > 1 and isinstance(arr[1], list) else []
+            for wt in titles:
+                sum_url = "https://en.wikipedia.org/api/rest_v1/page/summary/" + urllib.parse.quote(str(wt).replace(" ", "_"))
+                try:
+                    with urllib.request.urlopen(urllib.request.Request(sum_url, headers=ua), timeout=8) as r2:
+                        summary = json.loads(r2.read().decode("utf-8", errors="replace"))
+                    img_url = (summary.get("originalimage") or summary.get("thumbnail") or {}).get("source")
+                    if not img_url or str(img_url).lower().endswith(".svg"):
+                        continue
+                    with urllib.request.urlopen(urllib.request.Request(str(img_url), headers=ua), timeout=8) as r3:
+                        img_bytes = r3.read()
+                    saved = _save_verified_cover_bytes(slug, img_bytes, str(img_url))
+                    if saved is not None:
+                        return saved
                 except Exception:
                     continue
     except Exception:

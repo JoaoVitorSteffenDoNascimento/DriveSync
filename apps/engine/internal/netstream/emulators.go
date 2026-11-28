@@ -1,6 +1,7 @@
 package netstream
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/brendha/drivesync/engine/internal/config"
 )
@@ -83,7 +85,7 @@ var knownEmulators = []emulatorSpec{
 		Binaries:   []string{"Ryujinx", "ryujinx", "eden", "citron", "sudachi"},
 		Category:   "emulator",
 		Extensions: []string{".nsp", ".xci", ".nro", ".nca", ".nso"},
-		Guide:      "Emulador open-source de Nintendo Switch (Switch 1 — ainda não há emulador funcional de Switch 2). Homebrews .nro rodam direto sem chaves em Biblioteca/Switch/.",
+		Guide:      "Emulador open-source de Nintendo Switch. Coloque suas chaves próprias (prod.keys) em ~/.config/Ryujinx/system/ e jogos em Biblioteca/Switch/.",
 		BuildArgs:  func(target string) []string { return []string{target} },
 	},
 	{
@@ -535,6 +537,10 @@ func LaunchEmulatorWithSaveDir(emulatorID, target, saveDir string) error {
 		return fmt.Errorf("%s não está instalado no sistema (binários verificados: %s)", spec.Name, strings.Join(spec.Binaries, ", "))
 	}
 
+	if err := checkEmulatorPrerequisites(id); err != nil {
+		return err
+	}
+
 	args := spec.BuildArgs(target)
 	// Configura automaticamente a pasta de saves do jogador ativo quando o emulador suporta via CLI (essencial para ROMs 100% nuvem read-only)
 	if saveDir != "" && !strings.ContainsRune(saveDir, '\x00') {
@@ -554,7 +560,9 @@ func LaunchEmulatorWithSaveDir(emulatorID, target, saveDir string) error {
 	cmd.Env = emulatorLaunchEnv(binPath, os.Environ())
 	if id == "wine" && !isHTTP {
 		// Jogos de PC precisam do diretório de trabalho na pasta do .exe para localizar DLLs e assets (inclusive via FUSE 100% nuvem)
-		cmd.Dir = filepath.Dir(target)
+		gameDir := filepath.Dir(target)
+		cmd.Dir = gameDir
+		cmd.Env = prepareWineEnv(binPath, gameDir, cmd.Env)
 	}
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("falha ao iniciar %s: %w", spec.Name, err)
@@ -562,6 +570,215 @@ func LaunchEmulatorWithSaveDir(emulatorID, target, saveDir string) error {
 	// Libera recursos do processo filho em background para evitar zumbis
 	go func() { _ = cmd.Wait() }()
 	return nil
+}
+
+// prepareWineEnv garante um WINEPREFIX dedicado e íntegro (com suporte 32-bit/WoW64 quando disponível)
+// e injeta overrides automáticos (n,b) para DLLs de wrappers/mods presentes na pasta do jogo (ex.: dinput8.dll).
+func prepareWineEnv(wineBin, gameDir string, baseEnv []string) []string {
+	env := make([]string, len(baseEnv))
+	copy(env, baseEnv)
+
+	if runtime.GOOS == "windows" {
+		return env
+	}
+
+	prefix := getEnvValue(env, "WINEPREFIX")
+	if prefix == "" {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			prefix = filepath.Join(home, ".local", "share", "drivesync", "wineprefix")
+			env = setEnvValue(env, "WINEPREFIX", prefix)
+		}
+	}
+	if prefix != "" {
+		ensureHealthyWinePrefix(wineBin, prefix, env)
+	}
+
+	if overrides := detectLocalWineDLLOverrides(gameDir); overrides != "" {
+		existing := strings.TrimSpace(getEnvValue(env, "WINEDLLOVERRIDES"))
+		if existing != "" {
+			env = setEnvValue(env, "WINEDLLOVERRIDES", existing+";"+overrides)
+		} else {
+			env = setEnvValue(env, "WINEDLLOVERRIDES", overrides)
+		}
+	}
+	return env
+}
+
+func getEnvValue(env []string, key string) string {
+	prefix := key + "="
+	for _, kv := range env {
+		if strings.HasPrefix(kv, prefix) {
+			return strings.TrimPrefix(kv, prefix)
+		}
+	}
+	return ""
+}
+
+func setEnvValue(env []string, key, value string) []string {
+	prefix := key + "="
+	for i, kv := range env {
+		if strings.HasPrefix(kv, prefix) {
+			env[i] = prefix + value
+			return env
+		}
+	}
+	return append(env, prefix+value)
+}
+
+func wineSystemHasWoW64() bool {
+	if runtime.GOOS != "linux" {
+		return false
+	}
+	for _, p := range []string{"/usr/lib/wine/i386-windows", "/usr/lib32/wine", "/usr/lib/i386-linux-gnu/wine"} {
+		if st, err := os.Stat(p); err == nil && st.IsDir() {
+			return true
+		}
+	}
+	return false
+}
+
+func isWinePrefixHealthy(prefix string) bool {
+	if prefix == "" {
+		return false
+	}
+	if _, err := os.Stat(filepath.Join(prefix, "drive_c", "windows", "system32", "kernel32.dll")); err != nil {
+		return false
+	}
+	if wineSystemHasWoW64() {
+		if _, err := os.Stat(filepath.Join(prefix, "drive_c", "windows", "syswow64", "kernel32.dll")); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+func ensureHealthyWinePrefix(wineBin, prefix string, baseEnv []string) {
+	if isWinePrefixHealthy(prefix) {
+		return
+	}
+	_ = os.MkdirAll(filepath.Dir(prefix), 0o755)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+
+	var cmd *exec.Cmd
+	if wb, err := exec.LookPath("wineboot"); err == nil {
+		cmd = exec.CommandContext(ctx, wb, "-u")
+	} else {
+		cmd = exec.CommandContext(ctx, wineBin, "wineboot", "-u")
+	}
+	bootEnv := make([]string, len(baseEnv))
+	copy(bootEnv, baseEnv)
+	bootEnv = setEnvValue(bootEnv, "WINEPREFIX", prefix)
+	// Evita diálogos interativos de download do Mono/Gecko durante a criação automática do prefixo
+	bootEnv = setEnvValue(bootEnv, "WINEDLLOVERRIDES", "mscoree,mshtml=")
+	cmd.Env = bootEnv
+	_ = cmd.Run()
+}
+
+func detectLocalWineDLLOverrides(gameDir string) string {
+	if gameDir == "" {
+		return ""
+	}
+	entries, err := os.ReadDir(gameDir)
+	if err != nil {
+		return ""
+	}
+	knownWrappers := map[string]string{
+		"dinput8.dll":   "dinput8",
+		"d3d8.dll":      "d3d8",
+		"d3d9.dll":      "d3d9",
+		"ddraw.dll":     "ddraw",
+		"dsound.dll":    "dsound",
+		"dxgi.dll":      "dxgi",
+		"version.dll":   "version",
+		"winmm.dll":     "winmm",
+		"xinput1_3.dll": "xinput1_3",
+		"xinput1_4.dll": "xinput1_4",
+	}
+	found := []string{}
+	for _, ent := range entries {
+		if ent.IsDir() {
+			continue
+		}
+		if mod, ok := knownWrappers[strings.ToLower(ent.Name())]; ok {
+			found = append(found, mod)
+		}
+	}
+	if len(found) == 0 {
+		return ""
+	}
+	return strings.Join(found, ",") + "=n,b"
+}
+
+// checkEmulatorPrerequisites verifica arquivos obrigatórios do console (chaves/BIOS/firmware)
+// antes de lançar o emulador, devolvendo uma orientação clara em vez de abrir uma janela de erro genérica.
+func checkEmulatorPrerequisites(emulatorID string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return nil
+	}
+	switch strings.ToLower(strings.TrimSpace(emulatorID)) {
+	case "ryujinx":
+		keyPaths := []string{
+			filepath.Join(home, ".config", "Ryujinx", "system", "prod.keys"),
+			filepath.Join(home, ".local", "share", "Ryujinx", "system", "prod.keys"),
+		}
+		for _, kp := range keyPaths {
+			if st, err := os.Stat(kp); err == nil && !st.IsDir() && st.Size() > 0 {
+				return nil
+			}
+		}
+		return fmt.Errorf("Ryujinx precisa do arquivo prod.keys do seu Nintendo Switch em %s para iniciar jogos", keyPaths[0])
+	case "pcsx2":
+		biosDir := filepath.Join(home, ".config", "PCSX2", "bios")
+		if !dirHasAnyFileWithExt(biosDir, ".bin", ".rom", ".rom1", ".rom2", ".nvm", ".mec") {
+			return fmt.Errorf("PCSX2 precisa de uma BIOS do PlayStation 2 (ex.: scph*.bin) na pasta %s para iniciar jogos", biosDir)
+		}
+	case "duckstation":
+		dirs := []string{
+			filepath.Join(home, ".local", "share", "duckstation", "bios"),
+			filepath.Join(home, ".config", "duckstation", "bios"),
+		}
+		found := false
+		for _, d := range dirs {
+			if dirHasAnyFileWithExt(d, ".bin", ".rom") {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("DuckStation precisa de uma BIOS do PlayStation 1 (ex.: scph5501.bin) em %s", dirs[0])
+		}
+	case "rpcs3":
+		flashDir := filepath.Join(home, ".config", "rpcs3", "dev_flash")
+		if entries, err := os.ReadDir(flashDir); err != nil || len(entries) == 0 {
+			return fmt.Errorf("RPCS3 precisa do firmware oficial do PS3 (PS3UPDAT.PUP) instalado via Arquivo > Instalar Firmware (pasta %s vazia)", flashDir)
+		}
+	}
+	return nil
+}
+
+func dirHasAnyFileWithExt(dir string, exts ...string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, ent := range entries {
+		if ent.IsDir() {
+			continue
+		}
+		ext := strings.ToLower(filepath.Ext(ent.Name()))
+		for _, want := range exts {
+			if ext == want {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func isAppImagePath(binPath string) bool {
