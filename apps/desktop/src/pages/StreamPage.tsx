@@ -58,25 +58,50 @@ interface StreamPageProps {
   mode?: 'games' | 'stream';
 }
 
+function polishDisplayTitle(raw: string): string {
+  const cleaned = raw
+    .replace(/[-_]+/g, ' ')
+    .replace(/\s*\((?:USA|EUR|Europe|Japan|JPN|World|Brazil|BR|Rev\s*\d+|v\d+(?:\.\d+)*|En(?:,[A-Za-z]{2})+)\)\s*/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (cleaned.toLowerCase() === 'demons souls') {
+    return "Demon's Souls";
+  }
+  return cleaned;
+}
+
 function cleanGameTitle(name: string, relPath = ''): string {
   const lower = name.toLowerCase();
-  if (lower.endsWith('.exe') && relPath) {
+  if (relPath) {
     const parts = relPath.replace(/\\/g, '/').split('/').filter(Boolean);
-    const pcIdx = parts.findIndex((p) => p.toLowerCase() === 'pc' || p.toLowerCase() === 'windows');
-    if (pcIdx >= 0 && pcIdx + 1 < parts.length - 1) {
-      return parts[pcIdx + 1].replace(/[-_]+/g, ' ').trim();
+    const lowParts = parts.map((p) => p.toLowerCase());
+    if (lower === 'eboot.bin' || lowParts.includes('ps3_game')) {
+      const ps3GameIdx = lowParts.indexOf('ps3_game');
+      if (ps3GameIdx > 0 && !['ps3', 'biblioteca'].includes(lowParts[ps3GameIdx - 1])) {
+        return polishDisplayTitle(parts[ps3GameIdx - 1]);
+      }
+      const ps3Idx = lowParts.indexOf('ps3');
+      if (ps3Idx >= 0 && ps3Idx + 1 < parts.length - 1) {
+        return polishDisplayTitle(parts[ps3Idx + 1]);
+      }
     }
-    if (
-      parts.length >= 2 &&
-      !['pc', 'windows', 'biblioteca', 'gamedata', 'bin', 'binaries', 'win64', 'win32'].includes(
-        parts[parts.length - 2].toLowerCase(),
-      )
-    ) {
-      return parts[parts.length - 2].replace(/_/g, ' ').trim();
+    if (lower.endsWith('.exe')) {
+      const pcIdx = lowParts.findIndex((p) => p === 'pc' || p === 'windows');
+      if (pcIdx >= 0 && pcIdx + 1 < parts.length - 1) {
+        return polishDisplayTitle(parts[pcIdx + 1]);
+      }
+      if (
+        parts.length >= 2 &&
+        !['pc', 'windows', 'biblioteca', 'gamedata', 'bin', 'binaries', 'win64', 'win32'].includes(
+          lowParts[parts.length - 2],
+        )
+      ) {
+        return polishDisplayTitle(parts[parts.length - 2]);
+      }
     }
   }
   const stem = name.replace(/\.[^.]+$/, '').replace(/[-_]homebrew$/i, '');
-  return stem.replace(/[-_]+/g, ' ').trim() || name;
+  return polishDisplayTitle(stem) || name;
 }
 
 function posterPalette(platform: string): { bg: string; accent: string; tag: string } {

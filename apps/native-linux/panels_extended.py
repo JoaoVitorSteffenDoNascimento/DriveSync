@@ -299,6 +299,21 @@ _KNOWN_OPEN_COVER_URLS: dict[str, list[str]] = {
 }
 
 
+def _polish_display_title(raw: str) -> str:
+    """Limpa tags de região (USA)/(EUR)/(Rev 1) e aplica grafia oficial para títulos conhecidos."""
+    s = re.sub(r"[-_]+", " ", raw)
+    s = re.sub(
+        r"\s*\((?:USA|EUR|Europe|Japan|JPN|World|Brazil|BR|Rev\s*\d+|v\d+(?:\.\d+)*|En(?:,[A-Za-z]{2})+)\)\s*",
+        " ",
+        s,
+        flags=re.IGNORECASE,
+    )
+    s = re.sub(r"\s+", " ", s).strip()
+    if s.lower() == "demons souls":
+        return "Demon's Souls"
+    return s
+
+
 def _clean_game_title(name: str, rel_path: str = "") -> str:
     """Deriva um título limpo de exibição (usa a pasta do jogo para PC .exe e PS3 EBOOT.BIN)."""
     ext = Path(name).suffix.lower()
@@ -311,23 +326,23 @@ def _clean_game_title(name: str, rel_path: str = "") -> str:
             if "ps3_game" in low_parts:
                 ps3_idx = low_parts.index("ps3_game")
                 if ps3_idx > 0 and low_parts[ps3_idx - 1] not in ("ps3", "biblioteca"):
-                    return re.sub(r"[-_]+", " ", parts[ps3_idx - 1]).strip()
+                    return _polish_display_title(parts[ps3_idx - 1])
             for idx, seg in enumerate(low_parts):
                 if seg == "ps3" and idx + 1 < len(parts) - 1:
-                    return re.sub(r"[-_]+", " ", parts[idx + 1]).strip()
+                    return _polish_display_title(parts[idx + 1])
         if ext == ".exe":
             for idx, seg in enumerate(low_parts):
                 if seg in ("pc", "windows") and idx + 1 < len(parts) - 1:
-                    return re.sub(r"[-_]+", " ", parts[idx + 1]).strip()
+                    return _polish_display_title(parts[idx + 1])
             if len(parts) >= 2 and low_parts[-2] not in (
                 "pc", "windows", "biblioteca", "gamedata", "bin", "binaries", "win64", "win32",
             ):
-                return re.sub(r"[-_]+", " ", parts[-2]).strip()
+                return _polish_display_title(parts[-2])
     stem = Path(name).stem
     for suffix in ("-Homebrew", "_Homebrew", "-homebrew", "_homebrew"):
         if stem.endswith(suffix):
             stem = stem[: -len(suffix)]
-    cleaned = re.sub(r"[-_]+", " ", stem).strip()
+    cleaned = _polish_display_title(stem)
     return cleaned or name
 
 
