@@ -262,21 +262,67 @@ _KNOWN_OPEN_COVER_URLS: dict[str, list[str]] = {
     "2048": [
         "https://upload.wikimedia.org/wikipedia/commons/thumb/1/18/2048_logo.svg/512px-2048_logo.svg.png",
     ],
+    "fallout 1": [
+        "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/38400/library_600x900_2x.jpg",
+        "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/38400/library_600x900.jpg",
+    ],
+    "counter strike 1.6": [
+        "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/10/library_600x900_2x.jpg",
+        "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/10/library_600x900.jpg",
+    ],
+    "counter-strike 1.6": [
+        "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/10/library_600x900_2x.jpg",
+        "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/10/library_600x900.jpg",
+    ],
+    "cs 1.6": [
+        "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/10/library_600x900_2x.jpg",
+        "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/10/library_600x900.jpg",
+    ],
+    "grand theft auto san andreas": [
+        "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/12120/library_600x900_2x.jpg",
+        "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/12120/library_600x900.jpg",
+        "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1547000/library_600x900.jpg",
+    ],
+    "gta san andreas": [
+        "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/12120/library_600x900_2x.jpg",
+        "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/12120/library_600x900.jpg",
+    ],
+    "shadow of the colossus": [
+        "https://upload.wikimedia.org/wikipedia/en/f/f8/Shadow_of_the_Colossus_%282005%29_cover.jpg",
+    ],
+    "demons souls": [
+        "https://upload.wikimedia.org/wikipedia/en/9/91/Demon%27s_Souls_Cover.jpg",
+    ],
+    "demon's souls": [
+        "https://upload.wikimedia.org/wikipedia/en/9/91/Demon%27s_Souls_Cover.jpg",
+    ],
 }
 
 
 def _clean_game_title(name: str, rel_path: str = "") -> str:
-    """Deriva um título limpo de exibição (para jogos de PC usa a pasta logo após PC/)."""
+    """Deriva um título limpo de exibição (usa a pasta do jogo para PC .exe e PS3 EBOOT.BIN)."""
     ext = Path(name).suffix.lower()
-    if ext == ".exe" and rel_path:
+    low_name = name.lower()
+    if rel_path:
         parts = [p for p in rel_path.replace("\\", "/").split("/") if p]
-        for idx, seg in enumerate(parts):
-            if seg.lower() in ("pc", "windows") and idx + 1 < len(parts) - 1:
-                return re.sub(r"[-_]+", " ", parts[idx + 1]).strip()
-        if len(parts) >= 2 and parts[-2].lower() not in (
-            "pc", "windows", "biblioteca", "gamedata", "bin", "binaries", "win64", "win32",
-        ):
-            return re.sub(r"[-_]+", " ", parts[-2]).strip()
+        low_parts = [p.lower() for p in parts]
+        # Jogos de PS3 em pasta (ex.: Biblioteca/PS3/Demons Souls (USA)/PS3_GAME/USRDIR/EBOOT.BIN)
+        if low_name == "eboot.bin" or "ps3_game" in low_parts:
+            if "ps3_game" in low_parts:
+                ps3_idx = low_parts.index("ps3_game")
+                if ps3_idx > 0 and low_parts[ps3_idx - 1] not in ("ps3", "biblioteca"):
+                    return re.sub(r"[-_]+", " ", parts[ps3_idx - 1]).strip()
+            for idx, seg in enumerate(low_parts):
+                if seg == "ps3" and idx + 1 < len(parts) - 1:
+                    return re.sub(r"[-_]+", " ", parts[idx + 1]).strip()
+        if ext == ".exe":
+            for idx, seg in enumerate(low_parts):
+                if seg in ("pc", "windows") and idx + 1 < len(parts) - 1:
+                    return re.sub(r"[-_]+", " ", parts[idx + 1]).strip()
+            if len(parts) >= 2 and low_parts[-2] not in (
+                "pc", "windows", "biblioteca", "gamedata", "bin", "binaries", "win64", "win32",
+            ):
+                return re.sub(r"[-_]+", " ", parts[-2]).strip()
     stem = Path(name).stem
     for suffix in ("-Homebrew", "_Homebrew", "-homebrew", "_homebrew"):
         if stem.endswith(suffix):
@@ -449,13 +495,16 @@ def _download_cover_art_sync(title: str) -> Path | None:
                     break
             except Exception:
                 continue
-        # Ignora soundtracks/OST/artbooks/DLCs para sempre pegar a capa real do jogo
+        # Ignora soundtracks/OST/artbooks/DLCs/assinaturas para sempre pegar a capa real do jogo
         picked = next(
             (
                 it for it in items
                 if not any(
                     bad in str(it.get("name") or "").lower()
-                    for bad in ("soundtrack", " ost", "artbook", "demo", "dlc", "season pass")
+                    for bad in (
+                        "soundtrack", " ost", "artbook", "demo", "dlc", "season pass",
+                        "1st", "membership", "subscription", "starter pack", "upgrade",
+                    )
                 )
             ),
             items[0] if items else None,
@@ -464,6 +513,7 @@ def _download_cover_art_sync(title: str) -> Path | None:
             appid = picked.get("id")
             urls = []
             if appid:
+                urls.append(f"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{appid}/library_600x900_2x.jpg")
                 urls.append(f"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{appid}/library_600x900.jpg")
                 urls.append(f"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{appid}/header.jpg")
             if picked.get("tiny_image"):
