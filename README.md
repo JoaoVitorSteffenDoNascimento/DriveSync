@@ -6,7 +6,7 @@
 
 **Suas nuvens, seus jogos e seus arquivos num motor de ~15 MiB.**
 
-Central local-first de código aberto para sincronização multi-nuvem, colaboração com controle por remetente, grafo visual de branches e **streaming 100% nuvem** de jogos (PC, PS2, PS3) e vídeos 4K — para **Windows, Linux, macOS e Android**.
+Central local-first de código aberto para sincronização multi-nuvem, colaboração com controle por remetente, grafo visual de branches e **launcher + streaming 100% nuvem** de jogos (PC, PS2, PS3) e vídeos 4K — para **Windows, Linux e macOS**.
 
 <p>
   <a href="https://joaovitorsteffendonascimento.github.io/DriveSync/">
@@ -15,7 +15,7 @@ Central local-first de código aberto para sincronização multi-nuvem, colabora
   <a href="https://github.com/JoaoVitorSteffenDoNascimento/DriveSync/releases">
     <img src="https://img.shields.io/badge/Vers%C3%A3o-v0.8.0-111317?style=for-the-badge" alt="Versão v0.8.0" />
   </a>
-  <img src="https://img.shields.io/badge/Plataformas-Win_%7C_Linux_%7C_macOS_%7C_Android-0F766E?style=for-the-badge" alt="Plataformas" />
+  <img src="https://img.shields.io/badge/Plataformas-Windows_%7C_Linux_%7C_macOS-0F766E?style=for-the-badge" alt="Plataformas" />
   <img src="https://img.shields.io/badge/Motor-Go_%2B_SQLite_WAL_(~15_MiB)-047857?style=for-the-badge" alt="Motor Go" />
 </p>
 
@@ -31,6 +31,7 @@ Central local-first de código aberto para sincronização multi-nuvem, colabora
 
 ## O que há de novo
 
+- **Launcher de Jogos nível Epic / GOG / Heroic (`game_metadata.go` + `gpu_probe.go`)** — Detecção automática de **GPU (NVIDIA / AMD / Intel / Apple), Vulkan, OpenGL, DirectX/Metal, PRIME híbrido, GameMode, Fsync e CPU AVX2**. Cada jogo adicionado à biblioteca baixa automaticamente capa vertical HD `600×900`, sinopse, gêneros e requisitos mínimos/recomendados via Steam Store / Wikipedia, exibindo o selo de compatibilidade com o PC atual e escolhendo o backend gráfico ideal (`Vulkan`, `OpenGL`, `PRIME NVIDIA` / `DRI_PRIME AMD`) sem configuração manual.
 - **Streaming 100% Nuvem para Jogos (PC, PS2, PS3) e Vídeos 4K** — Servidor local HTTP Byte-Range (`206 Partial Content`) + WebDAV + montagem FUSE/WinFsp com **Span Coalescing HTTP/2** (agrupa 2 a 8 blocos contíguos por requisição, cortando 50% a 87,5% do overhead de API), **Access-Pattern Learning** (grava a ordem real de boot e pré-aquece na sessão seguinte), **Cache L1 RAM Zero-Allocation** (`178+ MiB/s`), **QoS Game-First** (pausa uploads de fundo durante telas de loading) e **Header + Footer Pre-Warm de 2 MiB**.
 - **Perfis Auto-Adaptativos por Hardware (4 a 32 GB)** — Detecção automática de núcleos de CPU e RAM física em Windows, Linux e macOS (`hardware_profile.go` + `sysmem_*.go`), calibrando `GOMEMLIMIT`, `GOGC`, cache L1, Span Coalescing, paralelismo e prioridade do `rclone` sem configuração manual.
 - **App Nativo Linux em GTK3 + Cairo + Bandeja C (`apps/native-linux/`)** — Interface nativa leve sem navegador embutido consumindo **~83 MiB** com a janela aberta, **~29 MiB** na bandeja e **~15 MiB** em daemon puro.
@@ -106,7 +107,6 @@ Todos os binários oficiais são publicados nas [Releases do GitHub](https://git
 | **Windows 10 / 11 (x64)** | Instalador `.exe` · **Portátil sem admin (`.exe`)** · Corporativo `.msi` | Roda sem UAC na edição portátil, unidade WebDAV `Z:`, prioridade reduzida de `rclone`. |
 | **Linux (x86_64)** | `.AppImage` · `.deb` · `.rpm` · `.pacman` (`PKGBUILD`) | Inclui **Modo Nativo GTK3 + Cairo**, integração `systemd --user`, GameMode e ponte Waybar. |
 | **macOS (Apple Silicon & Intel)** | `.dmg` (ARM64 / x64) · `.zip` portátil | Compilação nativa M1–M4 e Intel, barra de menus e montagem direta no Finder via WebDAV. |
-| **Android 7+** | `DriveSync-Android.apk` | Motor nativo em Kotlin com Storage Access Framework (SAF), `WorkManager` e código curto Master. |
 
 ### Kit Pendrive Plug & Play (Sem Administrador)
 
@@ -146,7 +146,6 @@ DriveSync/
 │   ├── engine/                 # Motor/Daemon Go (drivesyncd): sync, HTTP 206, Span HTTP/2, WebDAV, hardware profiles
 │   ├── desktop/                # App Desktop Electron + React + TypeScript + Vite + electron-builder
 │   ├── native-linux/           # Interface Nativa Linux ultra-leve em GTK3 + Cairo + bandeja em C
-│   └── mobile/                 # App Android (Capacitor + React + Motor nativo Kotlin/SAF/WorkManager)
 ├── packages/
 │   └── shared/                 # Tipos TS, regras de remetentes, SemVer e limites compartilhados
 ├── docs/                       # Site institucional interativo (3D PBR Three.js, Laboratório 206, Catálogo 45 recursos)

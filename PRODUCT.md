@@ -1,7 +1,7 @@
 # PRODUCT.md — DriveSync
 
 ## O que é o DriveSync
-O **DriveSync** é uma central pessoal e colaborativa de sincronização, nuvem híbrida, versionamento visual e streaming direto da rede para **Linux, Windows, macOS (Apple Silicon & Intel) e Android**.
+O **DriveSync** é uma central pessoal e colaborativa de sincronização, nuvem híbrida, versionamento visual e launcher/streaming direto da rede para **Linux, Windows e macOS (Apple Silicon & Intel)**.
 
 Ele existe para que qualquer pessoa ou equipe pequena possa:
 1. **Sincronizar pastas locais com Google Drive, GitHub e 10+ serviços** (GitLab, S3/R2/MinIO/B2, WebDAV/Nextcloud, Dropbox, OneDrive, Rclone, Webhooks) sem perder arquivos (proteção `keep_local` e Quarentena segura).

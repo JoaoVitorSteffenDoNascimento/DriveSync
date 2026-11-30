@@ -156,64 +156,9 @@ jobs:
             apps/desktop/release/*.dmg
             apps/desktop/release/*.zip
 
-  build-android:
-    name: Android APK (DriveSync-Android.apk)
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-
-      - name: Setup Java 21
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          packages: 'platform-tools platforms;android-36'
-
-      - name: Setup Gradle cache
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Install dependencies & sync Capacitor
-        run: |
-          npm ci
-          npm run build --workspace=@drivesync/shared
-          npm run build --workspace=@drivesync/mobile
-          cd apps/mobile
-          npx cap sync android
-
-      - name: Run unit tests & build APK
-        env:
-          DRIVESYNC_GOOGLE_CLIENT_ID: ${{ secrets.DRIVESYNC_GOOGLE_CLIENT_ID }}
-          DRIVESYNC_GOOGLE_CLIENT_SECRET: ${{ secrets.DRIVESYNC_GOOGLE_CLIENT_SECRET }}
-        run: |
-          cd apps/mobile/android
-          chmod +x gradlew
-          ./gradlew testDebugUnitTest assembleDebug
-
-      - name: Stage APK artifact
-        run: |
-          mkdir -p release-apk
-          cp apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk release-apk/DriveSync-Android.apk
-
-      - name: Upload Android APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: installer-android
-          path: release-apk/DriveSync-Android.apk
-
   publish-release:
     name: Publicar GitHub Release
-    needs: [build-linux, build-windows, build-macos, build-android]
+    needs: [build-linux, build-windows, build-macos]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

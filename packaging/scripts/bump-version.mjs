@@ -52,10 +52,6 @@ const TARGETS = [
     rules: [{ name: '@drivesync/desktop version', pattern: /("version"\s*:\s*")([^"]+)(")/, value: (v) => v, format: (v) => `$1${v}$3` }],
   },
   {
-    file: 'apps/mobile/package.json',
-    rules: [{ name: '@drivesync/mobile version', pattern: /("version"\s*:\s*")([^"]+)(")/, value: (v) => v, format: (v) => `$1${v}$3` }],
-  },
-  {
     file: 'packages/shared/src/constants.ts',
     rules: [
       {
@@ -74,23 +70,6 @@ const TARGETS = [
         pattern: /(AppVersion\s*=\s*")([^"]+)(")/,
         value: (v) => v,
         format: (v) => `$1${v}$3`,
-      },
-    ],
-  },
-  {
-    file: 'apps/mobile/android/app/build.gradle',
-    rules: [
-      {
-        name: 'Android versionCode',
-        pattern: /(versionCode\s+)(\d+)/,
-        value: (v) => String(computeAndroidVersionCode(v)),
-        format: (val) => `$1${val}`,
-      },
-      {
-        name: 'Android versionName',
-        pattern: /(versionName\s+")([^"]+)(")/,
-        value: (v) => v,
-        format: (val) => `$1${val}$3`,
       },
     ],
   },
