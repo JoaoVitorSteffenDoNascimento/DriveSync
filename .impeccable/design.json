@@ -1,0 +1,151 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-29T22:07:00-03:00",
+  "title": "Design System: DriveSync — Monólito de Engenharia Industrial",
+  "extensions": {
+    "colorMeta": {
+      "cobalt": {
+        "role": "primary",
+        "displayName": "Precision Cobalt",
+        "canonical": "#1D4ED8",
+        "tonalRamp": ["#102A70", "#173A99", "#1E40AF", "#1D4ED8", "#3B82F6", "#60A5FA", "#BFDBFE", "#E8EFFE"]
+      },
+      "paper": {
+        "role": "neutral",
+        "displayName": "Studio Mineral Paper",
+        "canonical": "#F5F6F8",
+        "tonalRamp": ["#111318", "#2B303C", "#434C5C", "#525D70", "#B9C2D1", "#D8DDE6", "#ECEFF3", "#F5F6F8"]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Pure Matte Spec Surface",
+        "canonical": "#FFFFFF",
+        "tonalRamp": ["#111318", "#434C5C", "#525D70", "#B9C2D1", "#D8DDE6", "#ECEFF3", "#F5F6F8", "#FFFFFF"]
+      },
+      "chassis": {
+        "role": "neutral",
+        "displayName": "Carbon Matte Chassis",
+        "canonical": "#111317",
+        "tonalRamp": ["#0A0C0F", "#111317", "#181B22", "#1F232C", "#2B303C", "#3E4657", "#98A2B3", "#F2F4F8"]
+      },
+      "ok": {
+        "role": "semantic",
+        "displayName": "Signal Emerald",
+        "canonical": "#047857",
+        "tonalRamp": ["#022C22", "#064E3B", "#047857", "#059669", "#10B981", "#34D399", "#A7F3D0", "#E8F6F0"]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Schibsted Grotesk Display",
+        "purpose": "Hero headlines and major section anchors (weight 700, tight -0.036em tracking, text-wrap: balance)."
+      },
+      "body": {
+        "displayName": "Schibsted Grotesk Body",
+        "purpose": "Editorial prose and UI labels (16px, line-height 1.62, measure 52–64ch, text-wrap: pretty)."
+      },
+      "mono": {
+        "displayName": "Chivo Mono Telemetry",
+        "purpose": "CLI commands, byte metrics, HTTP 206 logs, versions, and tabular-nums hardware readouts."
+      }
+    },
+    "shadows": [
+      {
+        "name": "shadow-subtle",
+        "value": "0 1px 2px rgba(17, 19, 24, 0.06)",
+        "purpose": "Crisp hairline grounding on elevated mineral surfaces."
+      },
+      {
+        "name": "shadow-float",
+        "value": "0 12px 28px -12px rgba(17, 19, 24, 0.22)",
+        "purpose": "Mobile drawer and toast notification elevation."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-out",
+        "value": "cubic-bezier(0.22, 1, 0.36, 1)",
+        "purpose": "Tactile state transitions, meter fills, and 3D hardware spring settles."
+      }
+    ],
+    "breakpoints": [
+      { "name": "desktop", "value": "1440px" },
+      { "name": "laptop-split", "value": "1080px" },
+      { "name": "tablet-stack", "value": "940px" },
+      { "name": "mobile-nav", "value": "820px" },
+      { "name": "mobile-compact", "value": "520px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Action Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "High-contrast Precision Cobalt primary CTA for OS-detected downloads and streaming simulation.",
+      "html": "<button class=\"ds-btn-primary\">Baixar para Linux (.AppImage)</button>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 0 22px; border: 1px solid #1d4ed8; border-radius: 6px; background: #1d4ed8; color: #ffffff; font-family: 'Schibsted Grotesk', sans-serif; font-size: 0.9375rem; font-weight: 600; cursor: pointer; transition: background-color 150ms cubic-bezier(0.22, 1, 0.36, 1), border-color 150ms cubic-bezier(0.22, 1, 0.36, 1); } .ds-btn-primary:hover { background: #1e40af; border-color: #1e40af; } .ds-btn-primary:focus-visible { outline: 2px solid #1d4ed8; outline-offset: 2px; }"
+    },
+    {
+      "name": "Secondary Surface Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Architectural mineral surface button with hairline border for secondary workflows.",
+      "html": "<button class=\"ds-btn-secondary\">Testar streaming 206</button>",
+      "css": ".ds-btn-secondary { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 0 22px; border: 1px solid #b9c2d1; border-radius: 6px; background: #ffffff; color: #111318; font-family: 'Schibsted Grotesk', sans-serif; font-size: 0.9375rem; font-weight: 600; cursor: pointer; transition: background-color 150ms cubic-bezier(0.22, 1, 0.36, 1), border-color 150ms cubic-bezier(0.22, 1, 0.36, 1); } .ds-btn-secondary:hover { background: #eceff3; border-color: #111318; } .ds-btn-secondary:focus-visible { outline: 2px solid #1d4ed8; outline-offset: 2px; }"
+    },
+    {
+      "name": "Viewport Tool Toggle",
+      "kind": "button",
+      "refersTo": "viewport-tool-btn",
+      "description": "Compact hardware stage toggle housed in the dedicated sub-bar beneath the 3D optical viewport.",
+      "html": "<button class=\"ds-tool-btn ds-is-active\" aria-pressed=\"true\">Vista explodida</button>",
+      "css": ".ds-tool-btn { min-height: 36px; padding: 6px 12px; border-radius: 4px; border: 1px solid #b9c2d1; background: #ffffff; color: #111318; font-family: 'Schibsted Grotesk', sans-serif; font-size: 0.8125rem; font-weight: 600; cursor: pointer; transition: background-color 150ms cubic-bezier(0.22, 1, 0.36, 1); } .ds-tool-btn.ds-is-active { background: #111318; border-color: #111318; color: #ffffff; }"
+    },
+    {
+      "name": "Hardware Spec Cell",
+      "kind": "card",
+      "refersTo": "hero-spec-cell",
+      "description": "Architectural ledger cell with crisp 1px structural rules and tabular-nums metrics.",
+      "html": "<div class=\"ds-spec-cell\"><span class=\"ds-spec-term\">Memória em daemon puro</span><strong class=\"ds-spec-val\">~15 MiB (Linux nativo ~83 MiB aberto)</strong></div>",
+      "css": ".ds-spec-cell { display: flex; flex-direction: column; gap: 4px; padding: 14px 20px; background: #ffffff; border: 1px solid #d8dde6; font-family: 'Schibsted Grotesk', sans-serif; } .ds-spec-term { font-size: 0.8125rem; color: #525d70; } .ds-spec-val { font-size: 0.9375rem; font-weight: 700; color: #047857; font-variant-numeric: tabular-nums; }"
+    },
+    {
+      "name": "Catalog Search Field",
+      "kind": "input",
+      "refersTo": "catalog-search",
+      "description": "Hairline mineral input for filtering all 45 integrated DriveSync features.",
+      "html": "<input class=\"ds-search\" type=\"search\" placeholder=\"Buscar por Span Coalescing, QoS, PS3, WebDAV...\" />",
+      "css": ".ds-search { width: 100%; min-height: 44px; padding: 10px 14px; border: 1px solid #b9c2d1; border-radius: 6px; background: #ffffff; color: #111318; font-family: 'Schibsted Grotesk', sans-serif; font-size: 0.9375rem; } .ds-search:focus-visible { outline: 2px solid #1d4ed8; outline-offset: 2px; border-color: #1d4ed8; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Monólito de Engenharia Industrial",
+    "overview": "Precisão de instrumento de engenharia industrial com clareza imediata para uso diário. Alterna superfícies minerais diurnas (#F5F6F8 e #FFFFFF) com divisores arquiteturais de 1px contra um chassi Carbon Matte (#111317) reservado ao Laboratório de Streaming 3D e ao Rodapé.",
+    "keyCharacteristics": [
+      "Superfície mineral clara com chassi escuro dedicado ao Streaming Lab 3D",
+      "Dois artefatos 3D PBR reais (DriveSync Core 3D e Volume 3D de 32 setores) com iluminação de estúdio procedural",
+      "Tipografia variável self-hosted (Schibsted Grotesk + Chivo Mono) sem clichês de IA",
+      "Contraste rigoroso acima de WCAG AA e zero dark glow ou gradient text"
+    ],
+    "rules": [
+      {
+        "name": "Regra do Acento Único",
+        "body": "Precision Cobalt (#1D4ED8) aparece apenas em CTAs primários, aba ativa, links e foco — nunca como glow ou preenchimento decorativo.",
+        "section": "colors"
+      },
+      {
+        "name": "Regra de Fronteira Arquitetural",
+        "body": "Estrutura e hierarquia são resolvidas por divisores 1px solid e espaçamento generoso, dispensando sombras pesadas e paredes monótonas de cards.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Manter 100% do palco 3D e do CTA principal visíveis na primeira dobra em desktop, tablet landscape e mobile",
+      "Pausar loops WebGL fora da viewport e suportar snap imediato em prefers-reduced-motion"
+    ],
+    "donts": [
+      "Nunca usar dark glow, gradientes em títulos, kickers/eyebrows acima de headings ou fontes clichê de IA",
+      "Nunca sobrepor botões interativos sobre miras ópticas ou sobre a geometria do modelo 3D"
+    ]
+  }
+}

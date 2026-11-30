@@ -16,6 +16,10 @@ apps/engine/bin/
 apps/native-linux/bin/
 apps/desktop/resources/bin/
 .agents/
+.impeccable/mocks/
+.impeccable/questions/
+.impeccable/review/
+.impeccable/surfaces/
 apps/mobile/android/.gradle/
 apps/mobile/android/build/
 apps/mobile/android/app/build/

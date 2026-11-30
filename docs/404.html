@@ -6,25 +6,16 @@
     <title>Página não encontrada — DriveSync</title>
     <meta name="robots" content="noindex" />
     <link rel="icon" type="image/svg+xml" href="assets/icon.svg" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap"
-      rel="stylesheet"
-    />
     <link rel="stylesheet" href="styles.css?v=0.8.0" />
   </head>
   <body>
-    <div class="backdrop-grid" aria-hidden="true"></div>
-    <div class="backdrop-glow" aria-hidden="true"></div>
-
     <header class="navbar">
       <div class="container navbar-inner">
         <a class="brand" href="index.html">
-          <img src="assets/icon.svg" alt="" width="28" height="28" style="border-radius: 7px" />
+          <img class="brand-mark" src="assets/icon.svg" alt="" width="26" height="26" />
           <span>DriveSync</span>
         </a>
-        <a class="btn btn-sm" href="index.html">Ir para o início</a>
+        <a class="btn btn-secondary btn-sm" href="index.html">Voltar ao início</a>
       </div>
     </header>
 
@@ -42,19 +33,15 @@
         <h1 id="nf-heading">Este endereço não existe no site do DriveSync.</h1>
         <p>
           O link pode estar desatualizado ou digitado com alguma letra trocada. Volte para a página
-          principal ou acesse diretamente os instaladores para Windows, Linux, macOS e Android.
+          principal ou acesse diretamente os instaladores oficiais para Windows, Linux, macOS e
+          Android.
         </p>
 
         <div class="not-found-actions">
-          <a class="btn btn-primary" href="index.html">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="15 18 9 12 15 6" />
-            </svg>
-            <span>Voltar para o início</span>
-          </a>
+          <a class="btn btn-primary" href="index.html">Voltar para o início</a>
           <a class="btn btn-secondary" href="index.html#baixar">Baixar o DriveSync</a>
           <a
-            class="btn btn-ghost"
+            class="btn btn-secondary"
             href="https://github.com/JoaoVitorSteffenDoNascimento/DriveSync/releases"
             target="_blank"
             rel="noreferrer"
@@ -65,18 +52,11 @@
       </section>
     </main>
 
-    <footer class="footer">
-      <div class="container footer-inner">
-        <div class="brand">
-          <img src="assets/icon.svg" alt="" width="22" height="22" style="border-radius: 6px" />
-          <span>DriveSync</span>
-        </div>
-
-        <div class="footer-links">
+    <footer class="site-footer">
+      <div class="container">
+        <div class="footer-bottom">
+          <span>DriveSync — Software livre executado localmente no seu dispositivo.</span>
           <a href="index.html">Início</a>
-          <a href="index.html#baixar">Downloads</a>
-          <a href="privacy.html">Privacidade</a>
-          <a href="terms.html">Termos de Uso</a>
         </div>
       </div>
     </footer>

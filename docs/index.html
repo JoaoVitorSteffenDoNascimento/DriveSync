@@ -3,44 +3,43 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>DriveSync — Sincronização multi-nuvem, streaming de jogos e baixo uso de RAM</title>
+    <title>DriveSync — Motor multi-nuvem, streaming 100% nuvem e baixo uso de RAM</title>
     <meta
       name="description"
-      content="Sincronize Google Drive, GitHub e mais de 10 serviços no Windows, Linux, macOS e Android. Transmita ISOs de PS2 e vídeos 4K sob demanda consumindo ~83 MiB no modo nativo Linux."
+      content="Sincronize Google Drive, GitHub e mais de 10 serviços no Windows, Linux, macOS e Android. Rode jogos de PC, PS2 e PS3 e vídeos 4K direto da nuvem consumindo ~15 MiB no daemon."
     />
     <meta property="og:title" content="DriveSync — Windows, Linux, macOS e Android" />
     <meta
       property="og:description"
-      content="Central pessoal e colaborativa de sincronização multi-nuvem, branches visuais e streaming sob demanda via HTTP Byte-Range e WebDAV."
+      content="Central pessoal e colaborativa de sincronização multi-nuvem, branches visuais e streaming sob demanda via HTTP Byte-Range, Span Coalescing e WebDAV."
     />
     <meta property="og:image" content="assets/logo.png" />
     <link rel="icon" type="image/svg+xml" href="assets/icon.svg" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap"
-      rel="stylesheet"
+      rel="preload"
+      href="assets/fonts/schibsted-grotesk-latin-wght-normal.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
     />
     <link rel="stylesheet" href="styles.css?v=0.8.0" />
   </head>
   <body>
     <a class="skip-link" href="#conteudo-principal">Ir para o conteúdo principal</a>
-    <div class="backdrop-grid" aria-hidden="true"></div>
-    <div class="backdrop-glow" aria-hidden="true"></div>
 
     <header class="navbar">
       <div class="container navbar-inner">
         <a class="brand" href="#topo">
-          <img src="assets/icon.svg" alt="" width="28" height="28" style="border-radius: 7px" />
+          <img class="brand-mark" src="assets/icon.svg" alt="" width="26" height="26" />
           <span>DriveSync</span>
           <span class="brand-version" data-release-tag>v0.8.0</span>
         </a>
 
         <nav id="primary-nav" class="nav-links" aria-label="Navegação principal">
-          <a href="#baixar">Baixar</a>
           <a href="#streaming">Streaming</a>
+          <a href="#baixar">Plataformas</a>
           <a href="#servicos">Serviços</a>
-          <a href="#desempenho">Desempenho</a>
+          <a href="#desempenho">Memória</a>
           <a href="#equipes">Equipes</a>
           <a href="#recursos">Recursos</a>
         </nav>
@@ -52,7 +51,7 @@
             href="https://github.com/JoaoVitorSteffenDoNascimento/DriveSync/releases/latest/download/DriveSync-Setup-Windows-x64.exe"
             download="DriveSync-Setup-Windows-x64.exe"
           >
-            Baixar agora
+            Baixar
           </a>
           <button
             type="button"
@@ -62,7 +61,7 @@
             aria-controls="primary-nav"
             aria-expanded="false"
           >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <line x1="4" y1="7" x2="20" y2="7" />
               <line x1="4" y1="12" x2="20" y2="12" />
               <line x1="4" y1="17" x2="20" y2="17" />
@@ -73,16 +72,17 @@
     </header>
 
     <main id="topo">
-      <!-- Seção 1: Hero Assimétrico com Live Workbench -->
+      <!-- Seção 1: Hero Editorial + Artefato 3D Interativo PBR -->
       <section id="conteudo-principal" class="hero">
-        <div class="container hero-layout">
+        <div class="container hero-grid">
           <div class="hero-copy">
-            <h1>Sincronize nuvens, transmita jogos e mantenha o controle em menos de 90 MiB.</h1>
+            <h1>Suas nuvens, seus jogos e seus arquivos num motor de 15 MiB.</h1>
 
-            <p class="hero-sub">
-              Conecte Google Drive, GitHub e outros 10 serviços sem perder arquivos locais. Rode
-              ISOs de PS2 e vídeos 4K direto da rede sob demanda, colabore em branches visuais e
-              mantenha tudo leve no Windows, Linux, macOS e Android.
+            <p class="hero-lead">
+              O DriveSync conecta Google Drive, GitHub, buckets S3 e WebDAV sem servidores
+              intermediários. Transmita jogos de PC, PS2 e PS3 e vídeos 4K sob demanda, proteja
+              suas cópias locais com <code>keep_local</code> e rode leve no Windows, Linux, macOS e
+              Android.
             </p>
 
             <div class="hero-actions">
@@ -100,50 +100,69 @@
                 <span id="hero-download-label">Baixar para Windows (.exe)</span>
               </a>
 
-              <a class="btn btn-secondary btn-lg" href="#streaming">Testar streaming de rede</a>
+              <a class="btn btn-secondary btn-lg" href="#streaming">Testar streaming 206</a>
             </div>
 
             <div class="hero-detected">
               <span id="hero-detected-hint" class="hero-detected-code">
-                Detectado: Windows 10/11 x64 (Instalador .exe, v0.8.0)
+                Detectado: Windows 10/11 x64 (Instalador .exe) — v0.8.0
               </span>
               <a class="hero-link-inline" href="#baixar">Ver todas as 4 plataformas</a>
             </div>
-
-            <div class="hero-facts" aria-label="Números principais do DriveSync">
-              <div>
-                <div class="hero-fact-val is-emerald">83 MiB</div>
-                <div class="hero-fact-label">RAM no modo nativo Linux aberto</div>
-              </div>
-              <div>
-                <div class="hero-fact-val">4</div>
-                <div class="hero-fact-label">Windows, Linux, macOS e Android</div>
-              </div>
-              <div>
-                <div class="hero-fact-val">10+</div>
-                <div class="hero-fact-label">Provedores e protocolos integrados</div>
-              </div>
-              <div>
-                <div class="hero-fact-val">42</div>
-                <div class="hero-fact-label">Recursos prontos sem mensalidade</div>
-              </div>
-            </div>
           </div>
 
-          <!-- Painel Vivo Interativo do Motor drivesyncd -->
-          <div class="workbench" aria-label="Simulação ao vivo do motor DriveSync">
-            <div class="workbench-bar">
-              <div class="workbench-status">
+          <!-- Palco 3D Interativo do Núcleo drivesyncd -->
+          <div class="artifact-stage" aria-label="Modelo 3D interativo do núcleo modular drivesyncd">
+            <div class="artifact-header">
+              <div class="artifact-status">
                 <span class="status-dot" aria-hidden="true"></span>
                 <span id="wb-status-title">Motor drivesyncd ativo</span>
               </div>
-              <span id="wb-status-meta" class="workbench-meta">Daemon 15 MiB | 127.0.0.1:47821</span>
+              <span id="wb-status-meta" class="artifact-meta">Daemon 15 MiB | 127.0.0.1:47831</span>
             </div>
 
-            <div class="workbench-tabs" role="tablist" aria-label="Modos de operação do motor">
+            <div id="hero-3d-viewport" class="artifact-viewport">
+              <span class="viewport-frame-mark viewport-frame-mark--tl" aria-hidden="true"></span>
+              <span class="viewport-frame-mark viewport-frame-mark--tr" aria-hidden="true"></span>
+              <span class="viewport-frame-mark viewport-frame-mark--bl" aria-hidden="true"></span>
+              <span class="viewport-frame-mark viewport-frame-mark--br" aria-hidden="true"></span>
+
+              <div id="hero-3d-readout" class="viewport-corner-readout">
+                Multi-Nuvem / Motor Go
+              </div>
+
+              <!-- Fallback esquemático instantâneo para LCP / dispositivos sem WebGL -->
+              <div class="artifact-fallback" aria-hidden="true">
+                <svg viewBox="0 0 420 260" width="380" height="236" fill="none">
+                  <rect x="70" y="34" width="280" height="44" rx="10" fill="#e3e7ee" stroke="#b9c2d1" stroke-width="1.5" />
+                  <circle cx="148" cy="56" r="10" fill="#1d4ed8" />
+                  <circle cx="210" cy="56" r="10" fill="#047857" />
+                  <circle cx="272" cy="56" r="10" fill="#1d4ed8" />
+                  <rect x="64" y="102" width="292" height="58" rx="10" fill="#191d25" stroke="#111318" stroke-width="1.5" />
+                  <circle cx="210" cy="131" r="18" stroke="#3b82f6" stroke-width="3" />
+                  <rect x="70" y="182" width="280" height="44" rx="10" fill="#cfd6e2" stroke="#9aa5b8" stroke-width="1.5" />
+                  <line x1="104" y1="78" x2="104" y2="182" stroke="#9aa5b8" stroke-width="2" />
+                  <line x1="316" y1="78" x2="316" y2="182" stroke="#9aa5b8" stroke-width="2" />
+                </svg>
+              </div>
+            </div>
+
+            <div class="artifact-controls-bar">
+              <span class="viewport-drag-hint">Arraste para girar em 360°</span>
+              <div class="viewport-controls-bar">
+                <button type="button" id="hero-3d-explode-btn" class="viewport-tool-btn" aria-pressed="false">
+                  Vista explodida
+                </button>
+                <button type="button" id="hero-3d-reset-btn" class="viewport-tool-btn">
+                  Resetar ângulo
+                </button>
+              </div>
+            </div>
+
+            <div class="artifact-tabs" role="tablist" aria-label="Modos de operação do motor drivesyncd">
               <button
                 type="button"
-                class="workbench-tab is-active"
+                class="artifact-tab is-active"
                 role="tab"
                 aria-selected="true"
                 data-wb-mode="sync"
@@ -158,7 +177,7 @@
 
               <button
                 type="button"
-                class="workbench-tab"
+                class="artifact-tab"
                 role="tab"
                 aria-selected="false"
                 data-wb-mode="stream"
@@ -166,12 +185,12 @@
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <polygon points="5 3 19 12 5 21 5 3" />
                 </svg>
-                <span>Streaming PS2</span>
+                <span>Streaming</span>
               </button>
 
               <button
                 type="button"
-                class="workbench-tab"
+                class="artifact-tab"
                 role="tab"
                 aria-selected="false"
                 data-wb-mode="master"
@@ -186,78 +205,10 @@
               </button>
             </div>
 
-            <div class="workbench-stage">
-              <svg
-                id="hero-workbench-svg"
-                class="workbench-svg"
-                viewBox="0 0 540 248"
-                role="img"
-                aria-label="Diagrama da topologia local do motor drivesyncd conectando nuvem, cache e aplicativos."
-              >
-                <defs>
-                  <marker id="wb-arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                    <path d="M0 1 L10 5 L0 9 z" fill="#3b82f6" />
-                  </marker>
-                  <marker id="wb-arrow-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                    <path d="M0 1 L10 5 L0 9 z" fill="#10b981" />
-                  </marker>
-                </defs>
-
-                <!-- Left Node: Origem / Nuvem -->
-                <g class="svg-interactive-node" data-wb-node="source">
-                  <rect x="14" y="34" width="144" height="74" rx="10" fill="#121926" stroke="#344766" stroke-width="1.5" />
-                  <text id="wb-src1-title" x="28" y="61" font-family="Space Grotesk, sans-serif" font-size="13" font-weight="700" fill="#f1f5f9">Google Drive</text>
-                  <text id="wb-src1-sub" x="28" y="81" font-family="Plus Jakarta Sans, sans-serif" font-size="11" fill="#a8b7cc">OAuth PKCE direto</text>
-                  <text id="wb-src1-meta" x="28" y="97" font-family="JetBrains Mono, monospace" font-size="10" fill="#93c5fd">keep_local ativo</text>
-                </g>
-
-                <g class="svg-interactive-node" data-wb-node="secondary">
-                  <rect x="14" y="138" width="144" height="74" rx="10" fill="#121926" stroke="#344766" stroke-width="1.5" />
-                  <text id="wb-src2-title" x="28" y="165" font-family="Space Grotesk, sans-serif" font-size="13" font-weight="700" fill="#f1f5f9">GitHub e S3 / R2</text>
-                  <text id="wb-src2-sub" x="28" y="185" font-family="Plus Jakarta Sans, sans-serif" font-size="11" fill="#a8b7cc">10+ conectores</text>
-                  <text id="wb-src2-meta" x="28" y="201" font-family="JetBrains Mono, monospace" font-size="10" fill="#34d399">Trava 4 GiB ativa</text>
-                </g>
-
-                <!-- Flow Left to Center -->
-                <path d="M 160 71 C 186 71, 186 112, 206 112" fill="none" stroke="#3b82f6" stroke-width="2" class="svg-flow-line" marker-end="url(#wb-arrow-blue)" />
-                <path d="M 160 175 C 186 175, 186 136, 206 136" fill="none" stroke="#3b82f6" stroke-width="2" class="svg-flow-line" marker-end="url(#wb-arrow-blue)" />
-
-                <!-- Center Engine Node -->
-                <g class="svg-interactive-node" data-wb-node="engine">
-                  <rect x="210" y="54" width="128" height="140" rx="12" fill="#182234" stroke="#3b82f6" stroke-width="2" />
-                  <rect x="252" y="72" width="44" height="32" rx="8" fill="#2563eb" />
-                  <path d="M265 92h18a4.2 4.2 0 0 0 .6-8.3 6 6 0 0 0-11.6-1 4.6 4.6 0 0 0-7 9.3Z" fill="#ffffff" />
-                  <text x="274" y="126" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-size="14" font-weight="700" fill="#ffffff">drivesyncd</text>
-                  <text id="wb-eng-mode" x="274" y="146" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="11" fill="#a8b7cc">Motor Go + SQLite</text>
-                  <rect x="224" y="160" width="100" height="22" rx="6" fill="rgba(16, 185, 129, 0.16)" stroke="rgba(16, 185, 129, 0.45)" />
-                  <text id="wb-eng-pill" x="274" y="175" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="10" fill="#34d399">RAM ~15 MiB</text>
-                </g>
-
-                <!-- Flow Center to Right -->
-                <path d="M 340 112 C 362 112, 362 71, 380 71" fill="none" stroke="#10b981" stroke-width="2" class="svg-flow-line" marker-end="url(#wb-arrow-green)" />
-                <path d="M 340 136 C 362 136, 362 175, 380 175" fill="none" stroke="#10b981" stroke-width="2" class="svg-flow-line" marker-end="url(#wb-arrow-green)" />
-
-                <!-- Right Targets -->
-                <g class="svg-interactive-node" data-wb-node="target1">
-                  <rect x="384" y="34" width="142" height="74" rx="10" fill="#121926" stroke="#10b981" stroke-width="1.5" />
-                  <text id="wb-dst1-title" x="398" y="61" font-family="Space Grotesk, sans-serif" font-size="13" font-weight="700" fill="#f1f5f9">Desktop e Mac</text>
-                  <text id="wb-dst1-sub" x="398" y="81" font-family="Plus Jakarta Sans, sans-serif" font-size="11" fill="#a8b7cc">Win, Linux, macOS</text>
-                  <text id="wb-dst1-meta" x="398" y="97" font-family="JetBrains Mono, monospace" font-size="10" fill="#34d399">fsnotify em tempo real</text>
-                </g>
-
-                <g class="svg-interactive-node" data-wb-node="target2">
-                  <rect x="384" y="138" width="142" height="74" rx="10" fill="#121926" stroke="#344766" stroke-width="1.5" />
-                  <text id="wb-dst2-title" x="398" y="165" font-family="Space Grotesk, sans-serif" font-size="13" font-weight="700" fill="#f1f5f9">Android e LAN</text>
-                  <text id="wb-dst2-sub" x="398" y="185" font-family="Plus Jakarta Sans, sans-serif" font-size="11" fill="#a8b7cc">SAF + WorkManager</text>
-                  <text id="wb-dst2-meta" x="398" y="201" font-family="JetBrains Mono, monospace" font-size="10" fill="#93c5fd">Mesma conta Google</text>
-                </g>
-              </svg>
-            </div>
-
-            <div id="wb-telemetry-lines" class="workbench-telemetry" aria-live="polite">
+            <div id="wb-telemetry-lines" class="artifact-telemetry" aria-live="polite">
               <div class="telemetry-line">
                 <span class="telemetry-tag">SYNC</span>
-                <span class="telemetry-msg">Projeto-Web/schema.sql enviado para Google Drive</span>
+                <span class="telemetry-msg">Projeto-Web/schema.sql enviado direto via HTTP/2</span>
                 <span class="telemetry-val">42 ms</span>
               </div>
               <div class="telemetry-line">
@@ -266,48 +217,70 @@
                 <span class="telemetry-val">Seguro</span>
               </div>
               <div class="telemetry-line">
-                <span class="telemetry-tag is-amber">LIMIT</span>
-                <span class="telemetry-msg">Trava 4 GiB validando fila de envio (0 bloqueios)</span>
-                <span class="telemetry-val">OK</span>
+                <span class="telemetry-tag is-amber">QOS</span>
+                <span class="telemetry-msg">Transporte dedicado de streaming isolado de uploads</span>
+                <span class="telemetry-val">Ativo</span>
               </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Ficha Técnica Calibrada na Base do Hero -->
+        <div class="hero-spec-strip" aria-label="Especificações técnicas verificadas do DriveSync">
+          <div class="container hero-spec-grid">
+            <div class="hero-spec-cell">
+              <span class="hero-spec-term">Memória em daemon puro</span>
+              <span class="hero-spec-val is-ok">~15 MiB (Linux nativo ~83 MiB aberto)</span>
+            </div>
+            <div class="hero-spec-cell">
+              <span class="hero-spec-term">Streaming sob demanda</span>
+              <span class="hero-spec-val">HTTP 206 + Span Coalescing + L1 RAM</span>
+            </div>
+            <div class="hero-spec-cell">
+              <span class="hero-spec-term">Plataformas suportadas</span>
+              <span class="hero-spec-val">Windows, macOS, Linux e Android</span>
+            </div>
+            <div class="hero-spec-cell">
+              <span class="hero-spec-term">Licença e privacidade</span>
+              <span class="hero-spec-val">Código aberto, sem servidor intermediário</span>
             </div>
           </div>
         </div>
       </section>
 
-      <!-- Seção 2: Vitrine Interativa de Streaming pela Rede & Jogos -->
-      <section id="streaming" class="section">
+      <!-- Seção 2: Laboratório de Streaming 100% Nuvem (Chassi Carbon Matte + Volume 3D) -->
+      <section id="streaming" class="chassis-band">
         <div class="container">
-          <div class="section-header">
-            <h2>Rode jogos de PS2, monte unidades WebDAV e assista vídeos 4K sem baixar tudo</h2>
+          <div class="section-head-split">
+            <h2>Rode jogos de PC, PS2 e PS3 e vídeos 4K direto da nuvem sem ocupar o disco</h2>
             <p>
-              O servidor local do DriveSync responde pedidos HTTP Byte-Range (206) e WebDAV direto
-              da sua nuvem com prefetch de cabeçalho e cache LRU em disco. Teste abaixo como os
-              blocos são lidos sob demanda.
+              O servidor local do DriveSync une HTTP Byte-Range (206), Span Coalescing HTTP/2,
+              cache L1 em RAM zero-allocation e aprendizado da ordem de boot. Clique nos blocos 3D
+              abaixo para ver como apenas os setores necessários são lidos.
             </p>
           </div>
 
-          <div class="stream-tabs" role="tablist" aria-label="Cenários de streaming pela rede">
+          <div class="stream-scenario-bar" role="tablist" aria-label="Cenários reais de streaming pela rede">
             <button
               type="button"
               class="stream-tab is-active"
               role="tab"
               aria-selected="true"
+              data-stream-scenario="pc"
+            >
+              <span class="stream-tab-title">Jogos de PC &amp; PS3 100% Nuvem</span>
+              <span class="stream-tab-sub">Span Coalescing HTTP/2 + Access-Pattern Learning + QoS Game-First.</span>
+            </button>
+
+            <button
+              type="button"
+              class="stream-tab"
+              role="tab"
+              aria-selected="false"
               data-stream-scenario="ps2"
             >
-              <span class="stream-tab-icon" aria-hidden="true">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <line x1="6" y1="12" x2="10" y2="12" />
-                  <line x1="8" y1="10" x2="8" y2="14" />
-                  <line x1="15" y1="13" x2="15.01" y2="13" />
-                  <line x1="18" y1="11" x2="18.01" y2="11" />
-                  <rect x="2" y="6" width="20" height="12" rx="4" />
-                </svg>
-              </span>
-              <span>
-                <span class="stream-tab-title">ISO de PS2 (4,0 GB) no PCSX2 / OPL</span>
-                <span class="stream-tab-sub">Header Prefetch 2 MiB + leitura sob demanda HTTP 206 com cache LRU.</span>
-              </span>
+              <span class="stream-tab-title">ISO de PS2 (4,0 GiB) no PCSX2 / OPL</span>
+              <span class="stream-tab-sub">TOC Header + Footer Pre-Warm e leitura sob demanda com cache LRU.</span>
             </button>
 
             <button
@@ -317,18 +290,8 @@
               aria-selected="false"
               data-stream-scenario="webdav"
             >
-              <span class="stream-tab-icon" aria-hidden="true">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <rect x="2" y="4" width="20" height="7" rx="2" />
-                  <rect x="2" y="13" width="20" height="7" rx="2" />
-                  <line x1="6" y1="7.5" x2="6.01" y2="7.5" />
-                  <line x1="6" y1="16.5" x2="6.01" y2="16.5" />
-                </svg>
-              </span>
-              <span>
-                <span class="stream-tab-title">Montar Drive como Unidade WebDAV</span>
-                <span class="stream-tab-sub">Acesse como disco Z: no Windows, gio no Linux ou Finder no macOS.</span>
-              </span>
+              <span class="stream-tab-title">Montar Drive como unidade WebDAV</span>
+              <span class="stream-tab-sub">Acesse como disco Z: no Windows, gio no Linux ou Finder no macOS.</span>
             </button>
 
             <button
@@ -338,52 +301,51 @@
               aria-selected="false"
               data-stream-scenario="media"
             >
-              <span class="stream-tab-icon" aria-hidden="true">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <rect x="2" y="4" width="20" height="14" rx="2" />
-                  <polygon points="10 9 15 11.5 10 14 10 9" />
-                  <line x1="8" y1="21" x2="16" y2="21" />
-                </svg>
-              </span>
-              <span>
-                <span class="stream-tab-title">Vídeo 4K e Link LAN + QR Code</span>
-                <span class="stream-tab-sub">Transmita na rede local para TV, celular ou MPV sem duplicar arquivos.</span>
-              </span>
+              <span class="stream-tab-title">Vídeo 4K e Link LAN + QR Code</span>
+              <span class="stream-tab-sub">Transmita na rede Wi-Fi local para Smart TV, celular ou MPV.</span>
             </button>
           </div>
 
-          <div class="stream-lab">
-            <!-- Esquerda: Mapa Interativo de Blocos + Métricas + Log -->
-            <div class="stream-panel">
-              <div class="stream-panel-head">
-                <div>
-                  <h3 id="stream-scenario-title">ISO de PS2 (4,0 GB) rodando direto no PCSX2 / OPL</h3>
-                  <p id="stream-scenario-desc">
-                    Ao abrir a ISO, o DriveSync baixa apenas os 2 MiB iniciais de tabela de setores
-                    (Header Prefetch) e busca o restante em blocos conforme o jogo muda de fase.
-                  </p>
-                </div>
+          <div class="stream-lab-grid">
+            <!-- Esquerda: Volume 3D Interativo + Grade Acessível + Telemetria -->
+            <div class="chassis-panel">
+              <div>
+                <h3 id="stream-scenario-title">Jogos de PC e PS3 rodando direto da nuvem sem duplicar no SSD</h3>
+                <p id="stream-scenario-desc" class="chassis-panel-desc">
+                  O DriveSync agrupa 2 a 8 blocos contíguos numa única chamada HTTP/2 (Span
+                  Coalescing), mantém blocos quentes em RAM a 178+ MiB/s e pausa uploads em segundo
+                  plano enquanto o jogo está em tela de loading.
+                </p>
               </div>
 
-              <div class="stream-sim-controls">
+              <div class="stream-controls-row">
                 <button type="button" id="stream-seek-btn" class="btn btn-primary btn-sm">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <polygon points="5 3 19 12 5 21 5 3" />
                   </svg>
-                  <span id="stream-seek-label">Simular leitura de fase (HTTP 206)</span>
+                  <span id="stream-seek-label">Simular loading (Span 206)</span>
                 </button>
-                <button type="button" id="stream-reset-btn" class="btn btn-secondary btn-sm">
+                <button type="button" id="stream-reset-btn" class="btn btn-dark btn-sm">
                   Limpar cache LRU
                 </button>
               </div>
 
+              <!-- Volume 3D Interativo Sincronizado com os 32 Blocos -->
+              <div class="volume3d-card">
+                <div class="volume3d-header">
+                  <span>Volume 3D (clique num bloco)</span>
+                  <span id="stream-span-readout">Span x4 HTTP/2 (-75% API)</span>
+                </div>
+                <div id="stream-3d-volume" class="volume3d-stage" aria-label="Representação 3D dos 32 setores do arquivo remoto"></div>
+              </div>
+
               <div class="block-map-wrap">
                 <div class="block-map-header">
-                  <span>Mapa de blocos da imagem remota (clique em qualquer bloco para ler)</span>
-                  <span id="stream-file-label" class="block-map-file">Shadow-of-the-Colossus.iso (4,00 GiB)</span>
+                  <span>Mapa de setores acessível por teclado</span>
+                  <span id="stream-file-label" class="block-map-file">DarkSoulsRemastered / data.bdt (6,86 GiB)</span>
                 </div>
 
-                <div id="stream-block-grid" class="block-grid" aria-label="Grade interativa de blocos do arquivo remoto"></div>
+                <div id="stream-block-grid" class="block-grid" aria-label="Grade interativa de 32 setores do arquivo remoto"></div>
 
                 <div class="block-legend">
                   <span class="legend-item">
@@ -392,35 +354,35 @@
                   </span>
                   <span class="legend-item">
                     <span class="legend-swatch legend-swatch--cached" aria-hidden="true"></span>
-                    Cache LRU em disco
+                    Cache L1 RAM / LRU
                   </span>
                   <span class="legend-item">
                     <span class="legend-swatch legend-swatch--reading" aria-hidden="true"></span>
-                    Pedido Byte-Range 206
+                    Rajada Span HTTP 206
                   </span>
                   <span class="legend-item">
                     <span class="legend-swatch legend-swatch--remote" aria-hidden="true"></span>
-                    Somente na nuvem
+                    Somente na nuvem (0 B)
                   </span>
                 </div>
               </div>
 
               <div class="stream-metrics" aria-live="polite">
                 <div class="stream-metric">
-                  <div class="stream-metric-label">Disco local usado</div>
-                  <div id="stream-metric-disk" class="stream-metric-val">130 MiB / 4,00 GiB</div>
+                  <span class="stream-metric-label">Disco local usado</span>
+                  <span id="stream-metric-disk" class="stream-metric-val">194 MiB / 6,86 GiB</span>
                 </div>
                 <div class="stream-metric">
-                  <div class="stream-metric-label">Espaço poupado</div>
-                  <div id="stream-metric-saved" class="stream-metric-val is-emerald">96,8%</div>
+                  <span class="stream-metric-label">Espaço poupado</span>
+                  <span id="stream-metric-saved" class="stream-metric-val is-ok">97,2%</span>
                 </div>
                 <div class="stream-metric">
-                  <div class="stream-metric-label">RAM do daemon</div>
-                  <div id="stream-metric-ram" class="stream-metric-val">22 MiB</div>
+                  <span class="stream-metric-label">RAM do daemon</span>
+                  <span id="stream-metric-ram" class="stream-metric-val">24 MiB</span>
                 </div>
                 <div class="stream-metric">
-                  <div class="stream-metric-label">Latência de bloco</div>
-                  <div id="stream-metric-latency" class="stream-metric-val is-emerald">1,2 ms (HIT)</div>
+                  <span class="stream-metric-label">Latência de leitura</span>
+                  <span id="stream-metric-latency" class="stream-metric-val is-ok">0,9 ms (L1 HIT)</span>
                 </div>
               </div>
 
@@ -429,7 +391,7 @@
                   <svg viewBox="0 0 21 21" width="80" height="80" shape-rendering="crispEdges">
                     <rect width="21" height="21" fill="#ffffff" />
                     <path
-                      fill="#0b101b"
+                      fill="#111318"
                       d="M1 1h7v7H1zM2 2v5h5V2zM3 3h3v3H3zM13 1h7v7h-7zM14 2v5h5V2zM15 3h3v3h-3zM1 13h7v7H1zM2 14v5h5v-5zM3 15h3v3H3zM9 2h2v1H9zM10 4h2v2h-2zM9 7h1v2H9zM11 8h1v2h-1zM2 9h2v2H2zM5 9h3v1H5zM6 11h2v1H6zM9 10h3v2H9zM13 9h2v2h-2zM16 9h4v1h-4zM15 11h2v2h-2zM18 11h2v3h-2zM10 13h2v3h-2zM13 14h2v2h-2zM16 15h2v2h-2zM9 17h3v3H9zM13 18h3v2h-3zM17 18h3v2h-3z"
                     />
                   </svg>
@@ -437,12 +399,12 @@
                 <div>
                   <div class="lan-share-title">Link LAN temporário pronto para celular ou Smart TV</div>
                   <div id="stream-lan-url" class="lan-share-url">
-                    http://192.168.1.42:47821/stream/Filmes/Duna-4K.mkv?token=ds_lan_9f2a
+                    http://192.168.1.42:47832/stream/Filmes/Duna-4K-HDR.mkv?token=ds_lan_9f2a
                   </div>
                   <button
                     type="button"
-                    class="btn btn-secondary btn-sm"
-                    data-copy="http://192.168.1.42:47821/stream/Filmes/Duna-4K.mkv?token=ds_lan_9f2a"
+                    class="btn btn-dark btn-sm"
+                    data-copy="http://192.168.1.42:47832/stream/Filmes/Duna-4K-HDR.mkv?token=ds_lan_9f2a"
                   >
                     Copiar link LAN
                   </button>
@@ -452,13 +414,13 @@
               <div id="stream-http-log" class="stream-log" aria-live="polite"></div>
             </div>
 
-            <!-- Direita: Comando Real Copiável por SO -->
-            <div class="cmd-panel">
+            <!-- Direita: Console de Comando por SO -->
+            <div class="chassis-panel">
               <div>
                 <h3>Comando pronto para testar no seu sistema</h3>
-                <p>
-                  Escolha seu sistema operacional para copiar o comando exato correspondente ao
-                  cenário selecionado.
+                <p class="chassis-panel-desc">
+                  Selecione seu sistema operacional para copiar o comando exato correspondente ao
+                  cenário ativo.
                 </p>
               </div>
 
@@ -476,8 +438,8 @@
 
               <div class="code-block">
                 <div class="code-block-top">
-                  <span id="stream-cmd-shell">bash (Linux)</span>
-                  <button type="button" id="stream-copy-cmd-btn" class="btn btn-sm">
+                  <span id="stream-cmd-shell">bash (Linux — FUSE + Wine / RPCS3)</span>
+                  <button type="button" id="stream-copy-cmd-btn" class="btn btn-dark btn-sm">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                       <rect x="9" y="9" width="13" height="13" rx="2" />
                       <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
@@ -485,12 +447,12 @@
                     <span id="stream-copy-cmd-label">Copiar comando</span>
                   </button>
                 </div>
-                <pre><code id="stream-cmd-code">gio mount dav://127.0.0.1:47821/webdav/Jogos-PS2 &amp;&amp; pcsx2-qt "/run/user/$UID/gvfs/dav:host=127.0.0.1,port=47821,ssl=false,prefix=%2Fwebdav%2FJogos-PS2/Shadow-of-the-Colossus.iso"</code></pre>
+                <pre><code id="stream-cmd-code">curl -s -X POST http://127.0.0.1:47831/api/stream/play -H "X-DriveSync-Token: $DRIVESYNC_TOKEN" -d '{"folderId":"jogos","relativePath":"Biblioteca/PC/DARK SOULS REMASTERED/DarkSoulsRemastered.exe"}'</code></pre>
               </div>
 
               <p id="stream-cmd-note" class="cmd-note">
-                No Linux, o DriveSync também pode ser apontado diretamente pela URL HTTP Range ou
-                montado via GVFS sem precisar de permissões de root.
+                No clique em Jogar, o DriveSync pré-aquece na ordem real de boot gravada na sessão
+                anterior e monta um overlay gravável apenas para saves e arquivos .ini.
               </p>
 
               <ul class="stream-highlights">
@@ -498,26 +460,26 @@
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <polyline points="20 6 9 17 4 12" />
                   </svg>
-                  <span><strong>Header Prefetch (2 MiB):</strong> acelera o boot de ISOs e o índice de vídeos MKV/MP4.</span>
+                  <span><strong>Span Coalescing HTTP/2:</strong> reduz de 50% a 87% as chamadas à nuvem agrupando 2 a 8 blocos contíguos por requisição.</span>
                 </li>
                 <li>
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <polyline points="20 6 9 17 4 12" />
                   </svg>
-                  <span><strong>Cache LRU com teto fixo:</strong> blocos antigos saem sozinhos sem encher o SSD.</span>
+                  <span><strong>QoS Game-First e transporte dedicado:</strong> leituras de jogo usam conexão HTTP/2 própria e pausam uploads de fundo durante loadings.</span>
                 </li>
                 <li>
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <polyline points="20 6 9 17 4 12" />
                   </svg>
-                  <span><strong>Tráfego local seguro:</strong> token por sessão e opção de restringir acesso apenas a 127.0.0.1 ou sua LAN.</span>
+                  <span><strong>Cache L1 RAM Zero-Allocation:</strong> blocos quentes retornam direto da memória sem escrita duplicada em disco (178+ MiB/s medidos).</span>
                 </li>
               </ul>
             </div>
           </div>
 
-          <!-- Painel Modo Gamer Live & Kit Pendrive Portátil -->
-          <div id="gamer-live" class="gamer-live-panel" aria-labelledby="gamer-live-heading">
+          <!-- Faixa Acoplada: Modo Gamer Live & Kit Pendrive Portátil -->
+          <div id="gamer-live" class="gamer-live-band" aria-labelledby="gamer-live-heading">
             <div class="gamer-live-head">
               <div>
                 <h3 id="gamer-live-heading">Modo Gamer Live e Kit Pendrive Portátil</h3>
@@ -528,7 +490,7 @@
                 </p>
               </div>
               <a
-                class="btn btn-secondary btn-sm"
+                class="btn btn-dark btn-sm"
                 data-asset-key="win-portable"
                 href="https://github.com/JoaoVitorSteffenDoNascimento/DriveSync/releases/latest/download/DriveSync-Portable-Windows-x64.exe"
                 download="DriveSync-Portable-Windows-x64.exe"
@@ -546,7 +508,7 @@
               <div class="gamer-pillars">
                 <div class="gamer-pillar">
                   <div class="gamer-pillar-icon" aria-hidden="true">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                       <rect x="4" y="6" width="16" height="12" rx="2" />
                       <line x1="8" y1="2" x2="8" y2="6" />
                       <line x1="16" y1="2" x2="16" y2="6" />
@@ -557,16 +519,15 @@
                     <h4>Pendrive Plug &amp; Play sem administrador</h4>
                     <p>
                       Conecte o pendrive com o <code>DriveSync-USB-Kit</code> e execute o script do
-                      sistema (Windows, Linux ou macOS). Ele instala na pasta do usuário sem pedir
-                      UAC, root ou sudo, copia a biblioteca local via USB sem gastar internet e
-                      permite retirar o pendrive na hora para repetir no próximo PC.
+                      sistema (Windows, Linux ou macOS). Instala na pasta do usuário sem pedir UAC,
+                      root ou sudo e replica a biblioteca local via USB antes de conectar à nuvem.
                     </p>
                   </div>
                 </div>
 
                 <div class="gamer-pillar">
-                  <div class="gamer-pillar-icon is-emerald" aria-hidden="true">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <div class="gamer-pillar-icon is-ok" aria-hidden="true">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                       <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
                       <circle cx="9" cy="7" r="4" />
                       <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
@@ -576,29 +537,28 @@
                   <div>
                     <h4>Saves isolados por jogador com snapshots automáticos</h4>
                     <p>
-                      Cada participante joga com seu perfil dedicado em
+                      Cada participante joga com perfil dedicado em
                       <code>Jogos/Saves/&lt;Jogador&gt;/</code> e recebe snapshots automáticos antes
-                      de sincronizar. Vários jogadores compartilham a mesma biblioteca de jogos em
-                      PCs diferentes sem nunca sobrescrever o save uns dos outros.
+                      de sincronizar. Vários amigos compartilham a mesma biblioteca em PCs
+                      diferentes sem sobrescrever saves.
                     </p>
                   </div>
                 </div>
 
                 <div class="gamer-pillar">
-                  <div class="gamer-pillar-icon is-amber" aria-hidden="true">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <div class="gamer-pillar-icon is-warn" aria-hidden="true">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                       <ellipse cx="12" cy="5" rx="9" ry="3" />
                       <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3" />
                       <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5" />
                     </svg>
                   </div>
                   <div>
-                    <h4>Modo Biblioteca Grande (até 32 GB) e catálogo gratuito/open-source</h4>
+                    <h4>Modo Biblioteca Grande (até 32 GiB) e catálogo livre</h4>
                     <p>
-                      Habilite opcionalmente arquivos de até <strong>32 GB por item</strong> em
+                      Libere opcionalmente arquivos de até <strong>32 GiB por item</strong> em
                       pastas de biblioteca com upload resumível em chunks de 4 MiB, mantendo a trava
-                      padrão de 4 GB nas demais pastas. Inclui curadoria de jogos 100% gratuitos e
-                      open-source e emuladores oficiais portáteis.
+                      de 4 GiB nas demais pastas e incluindo emuladores oficiais portáteis.
                     </p>
                   </div>
                 </div>
@@ -625,19 +585,15 @@
                   </li>
                   <li>
                     <span class="mono gamer-kit-path">seed/Jogos/Biblioteca/</span>
-                    <span class="gamer-kit-desc">Até 32 GB por arquivo</span>
+                    <span class="gamer-kit-desc">Até 32 GiB por item</span>
                   </li>
                   <li>
                     <span class="mono gamer-kit-path">seed/Jogos/Saves/&lt;Jogador&gt;/</span>
-                    <span class="gamer-kit-desc">Saves isolados + snapshots</span>
+                    <span class="gamer-kit-desc">Perfis e snapshots</span>
                   </li>
                   <li>
                     <span class="mono gamer-kit-path">seed/Jogos/Emuladores-Portateis/</span>
                     <span class="gamer-kit-desc">Emuladores oficiais</span>
-                  </li>
-                  <li>
-                    <span class="mono gamer-kit-path">seed/Jogos/Freeware-OpenSource/</span>
-                    <span class="gamer-kit-desc">Jogos livres e gratuitos</span>
                   </li>
                 </ul>
 
@@ -646,7 +602,7 @@
                     <span>Gerar Kit Pendrive via CLI</span>
                     <button
                       type="button"
-                      class="btn btn-sm"
+                      class="btn btn-dark btn-sm"
                       data-copy="bash packaging/scripts/build-usb-kit.sh /mnt/pendrive ~/DriveSync/Jogos"
                     >
                       Copiar comando
@@ -660,14 +616,14 @@
         </div>
       </section>
 
-      <!-- Seção 3: Downloads para 4 Plataformas -->
-      <section id="baixar" class="section">
+      <!-- Seção 3: Downloads para 4 Plataformas (Matriz Arquitetural 2x2) -->
+      <section id="baixar" class="section section--paper">
         <div class="container">
-          <div class="section-header">
+          <div class="section-head-split">
             <h2>Baixe o DriveSync para Windows, macOS, Linux e Android</h2>
             <p>
-              Todos os pacotes oficiais saem diretamente das Releases do GitHub com verificação de
-              atualização integrada no próprio aplicativo.
+              Todos os instaladores oficiais saem diretamente das Releases do GitHub com verificação
+              SemVer integrada no aplicativo e opção portátil sem privilégios de administrador.
             </p>
           </div>
 
@@ -729,7 +685,8 @@
 
                 <p class="platform-desc">
                   Instalador NSIS, edição portátil sem instalador (roda sem administrador), ícone
-                  silencioso na bandeja e montagem de pastas remotas como unidade WebDAV (ex.: Z:).
+                  silencioso na bandeja, rclone oculto em prioridade reduzida e montagem WebDAV na
+                  unidade Z:.
                 </p>
                 <div class="platform-size" data-size-label="win-exe">x64 | Instalador .exe e Portátil .exe</div>
               </div>
@@ -750,7 +707,7 @@
                     href="https://github.com/JoaoVitorSteffenDoNascimento/DriveSync/releases/latest/download/DriveSync-Portable-Windows-x64.exe"
                     download="DriveSync-Portable-Windows-x64.exe"
                   >
-                    Portátil sem instalador (.exe)
+                    Portátil sem admin (.exe)
                   </a>
                 </div>
                 <div class="format-bar">
@@ -763,7 +720,7 @@
                   >
                     DriveSync-Windows-x64.msi
                   </a>
-                  <span class="format-note">Portátil roda sem admin</span>
+                  <span class="format-note">Sem UAC na edição portátil</span>
                 </div>
               </div>
             </article>
@@ -789,7 +746,8 @@
 
                 <p class="platform-desc">
                   Compilação nativa para chips Apple M1–M4 e Macs Intel, com barra de menus,
-                  montagem direta no Finder via WebDAV e suporte completo ao motor Go.
+                  montagem direta no Finder via WebDAV e auto-ajuste do motor Go para a RAM da
+                  máquina.
                 </p>
                 <div class="platform-size" data-size-label="mac-arm64-dmg">
                   ARM64 e x64 | Imagens .dmg e arquivos .zip
@@ -857,8 +815,8 @@
                 </div>
 
                 <p class="platform-desc">
-                  Pacote universal AppImage, instaladores nativos para Debian/Ubuntu, Fedora e Arch
-                  Linux, além da interface nativa GTK3 + Cairo (~83 MiB RAM) e ponte Waybar.
+                  Pacote universal AppImage, instaladores para Debian/Ubuntu, Fedora e Arch Linux,
+                  interface nativa GTK3 + Cairo (~83 MiB RAM), suporte a GameMode e ponte Waybar.
                 </p>
                 <div class="platform-size" data-size-label="linux-appimage">x86_64 | AppImage universal</div>
               </div>
@@ -926,7 +884,7 @@
 
                 <p class="platform-desc">
                   Motor nativo em Kotlin com Storage Access Framework (SAF), sincronização em
-                  segundo plano no Wi-Fi via WorkManager e entrada em grupos por código.
+                  segundo plano no Wi-Fi via WorkManager e entrada em pastas Master por código curto.
                 </p>
                 <div class="platform-size" data-size-label="android-apk">Android 7+ | Aplicativo .apk</div>
               </div>
@@ -958,24 +916,54 @@
         </div>
       </section>
 
-      <!-- Seção 4: Hub de 10+ Serviços Conectados -->
-      <section id="servicos" class="section">
+      <!-- Seção 4: Hub de 10+ Serviços Conectados (Ledger Editorial Suíço) -->
+      <section id="servicos" class="section section--white">
         <div class="container">
-          <div class="section-header">
+          <div class="section-head-split">
             <h2>Um só motor para mais de 10 serviços de nuvem, código e rede local</h2>
             <p>
               Combine contas pessoais, repositórios de código, buckets S3 e seu servidor doméstico
-              na mesma interface, com as mesmas regras de proteção contra exclusão acidental.
+              sob as mesmas regras de proteção contra exclusão acidental e envio direto.
             </p>
           </div>
 
           <div class="services-layout">
+            <aside class="service-aside" aria-label="Garantias arquiteturais de segurança e conexão direta">
+              <h3>Conexão direta do seu aparelho à API oficial</h3>
+              <p>
+                Nenhum arquivo passa por servidor de terceiros. Credenciais OAuth, tokens e índice
+                local ficam cifrados e restritos ao seu usuário no sistema operacional.
+              </p>
+
+              <ul class="spec-list">
+                <li>
+                  <span class="spec-list-key">Autenticação Google</span>
+                  <span class="spec-list-val">OAuth 2.0 + PKCE</span>
+                </li>
+                <li>
+                  <span class="spec-list-key">Banco de metadados</span>
+                  <span class="spec-list-val">SQLite WAL (0600)</span>
+                </li>
+                <li>
+                  <span class="spec-list-key">Proteção contra perda</span>
+                  <span class="spec-list-val">keep_local + Quarentena</span>
+                </li>
+                <li>
+                  <span class="spec-list-key">Trava de upload</span>
+                  <span class="spec-list-val">4 GiB (até 32 GiB Biblioteca)</span>
+                </li>
+                <li>
+                  <span class="spec-list-key">Cofre E2E opcional</span>
+                  <span class="spec-list-val">Cifra antes do envio</span>
+                </li>
+              </ul>
+            </aside>
+
             <div class="service-groups">
-              <!-- Grupo 1: Nuvens Pessoais -->
               <div class="service-group">
                 <div class="service-group-head">
                   <h3 class="service-group-title">Nuvens pessoais e colaboração</h3>
-                  <span class="service-group-count">3 conectores</span>
+                  <span class="service-group-count">4 conectores</span>
                 </div>
                 <div class="service-rows">
                   <div class="service-row">
@@ -986,7 +974,7 @@
                     </div>
                     <div>
                       <div class="service-name">Google Drive</div>
-                      <div class="service-detail">OAuth PKCE, Modo Drive Master, filtro por remetente e streaming 206.</div>
+                      <div class="service-detail">OAuth PKCE, Modo Drive Master, filtro por remetente, streaming 206 e transporte HTTP/2 dedicado.</div>
                     </div>
                   </div>
 
@@ -1026,13 +1014,12 @@
                     </div>
                     <div>
                       <div class="service-name">WebDAV / Nextcloud / OwnCloud</div>
-                      <div class="service-detail">Conecta nuvens self-hosted e também expõe suas pastas via WebDAV.</div>
+                      <div class="service-detail">Conecta nuvens self-hosted e também expõe qualquer biblioteca como unidade WebDAV local.</div>
                     </div>
                   </div>
                 </div>
               </div>
 
-              <!-- Grupo 2: Código e Infraestrutura -->
               <div class="service-group">
                 <div class="service-group-head">
                   <h3 class="service-group-title">Código, objetos S3 e servidores locais</h3>
@@ -1050,7 +1037,7 @@
                     </div>
                     <div>
                       <div class="service-name">GitHub</div>
-                      <div class="service-detail">Clonagem, status de branches, pull/push assistido e detecção de projetos.</div>
+                      <div class="service-detail">Clonagem, status de branches, pull/push assistido e detecção automática de stacks de código.</div>
                     </div>
                   </div>
 
@@ -1077,7 +1064,7 @@
                     </div>
                     <div>
                       <div class="service-name">AWS S3 / Cloudflare R2 / MinIO / Backblaze B2</div>
-                      <div class="service-detail">Armazenamento de objetos compatível com S3 para backups e bibliotecas grandes.</div>
+                      <div class="service-detail">Armazenamento de objetos compatível com S3 para backups frios e acervos grandes.</div>
                     </div>
                   </div>
 
@@ -1092,16 +1079,15 @@
                     </div>
                     <div>
                       <div class="service-name">SFTP / NAS na rede local (LAN)</div>
-                      <div class="service-detail">Transferência rápida direto para servidor doméstico, TrueNAS ou Raspberry Pi.</div>
+                      <div class="service-detail">Transferência direta para servidor doméstico, TrueNAS ou Raspberry Pi sem passar pela internet.</div>
                     </div>
                   </div>
                 </div>
               </div>
 
-              <!-- Grupo 3: Extensibilidade e Notificações -->
               <div class="service-group">
                 <div class="service-group-head">
-                  <h3 class="service-group-title">Ponte universal e automação de alertas</h3>
+                  <h3 class="service-group-title">Ponte universal e automação</h3>
                   <span class="service-group-count">2 integrações</span>
                 </div>
                 <div class="service-rows">
@@ -1114,7 +1100,7 @@
                     </div>
                     <div>
                       <div class="service-name">Rclone (70+ provedores)</div>
-                      <div class="service-detail">Importa perfis de rclone.conf e estende o DriveSync para dezenas de nuvens extras.</div>
+                      <div class="service-detail">Importa perfis de rclone.conf e monta discos virtuais com cache sob demanda no Linux, Windows e macOS.</div>
                     </div>
                   </div>
 
@@ -1127,207 +1113,183 @@
                     </div>
                     <div>
                       <div class="service-name">Webhooks (Discord, Slack e Telegram)</div>
-                      <div class="service-detail">Notificações automáticas de envios concluídos, conflitos e Merge Requests.</div>
+                      <div class="service-detail">Notificações automáticas de envios concluídos, conflitos e Merge Requests votados.</div>
                     </div>
                   </div>
                 </div>
               </div>
             </div>
-
-            <aside class="service-aside" aria-label="Garantias comuns a todos os serviços">
-              <h3>Arquitetura direta, sem servidor intermediário</h3>
-              <p>
-                Os arquivos trafegam direto entre o seu dispositivo e a API oficial de cada
-                provedor. Suas credenciais ficam cifradas no cofre local do aparelho.
-              </p>
-
-              <ul class="spec-list">
-                <li>
-                  <span class="spec-list-key">Autenticação Google</span>
-                  <span class="spec-list-val">OAuth 2.0 + PKCE</span>
-                </li>
-                <li>
-                  <span class="spec-list-key">Banco local</span>
-                  <span class="spec-list-val">SQLite WAL (0600)</span>
-                </li>
-                <li>
-                  <span class="spec-list-key">Proteção padrão</span>
-                  <span class="spec-list-val">keep_local + Quarentena</span>
-                </li>
-                <li>
-                  <span class="spec-list-key">Trava de upload</span>
-                  <span class="spec-list-val">4 GiB (até 32 GiB Biblioteca)</span>
-                </li>
-                <li>
-                  <span class="spec-list-key">Cofre E2E opcional</span>
-                  <span class="spec-list-val">Cifra antes do envio</span>
-                </li>
-              </ul>
-            </aside>
           </div>
         </div>
       </section>
 
-      <!-- Seção 5: Orçamento Real de RAM & Desempenho -->
-      <section id="desempenho" class="section">
+      <!-- Seção 5: Engenharia de Memória & Perfis Auto-Adaptativos por Hardware -->
+      <section id="desempenho" class="section section--paper">
         <div class="container">
-          <div class="section-header">
-            <h2>Consumo real de memória medido em hardware modesto</h2>
+          <div class="section-head-split">
+            <h2>Consumo real medido em hardware modesto e ajuste automático de 4 a 32 GB</h2>
             <p>
-              Sincronização em segundo plano não pode roubar memória do seu jogo ou editor de código.
-              O DriveSync impõe tetos rígidos de RAM e entrega uma interface nativa GTK3 no Linux.
+              Sincronização e streaming em segundo plano não podem roubar memória do jogo nem causar
+              engasgos. O motor detecta CPU e RAM do computador e calibra GC, cache L1 e paralelismo
+              sozinho.
             </p>
           </div>
 
-          <div class="perf-layout">
-            <!-- Tabela Comparativa Real de RAM -->
-            <div class="ram-table-card">
-              <div class="ram-table-wrap">
-                <table class="ram-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">Estado do aplicativo</th>
-                      <th scope="col">Modo Nativo Linux (GTK3 + Cairo + Go)</th>
-                      <th scope="col">Teto garantido do projeto</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr>
-                      <td>
-                        <span class="ram-state-name">Janela principal aberta</span>
-                        <span class="ram-state-sub">Interface completa com pastas, atividade e grafo</span>
-                      </td>
-                      <td>
-                        <span class="ram-measure">~83 MiB medidos</span>
-                        <div class="ram-bar-track" aria-hidden="true">
-                          <div class="ram-bar-fill" style="width: 33.2%"></div>
-                        </div>
-                      </td>
-                      <td>
-                        <span class="ram-limit">&le; 250 MiB máximo</span>
-                        <div class="ram-bar-track" aria-hidden="true">
-                          <div class="ram-bar-fill ram-bar-fill--blue" style="width: 100%"></div>
-                        </div>
-                      </td>
-                    </tr>
-
-                    <tr>
-                      <td>
-                        <span class="ram-state-name">Segundo plano na bandeja</span>
-                        <span class="ram-state-sub">Ícone ativo monitorando alterações via fsnotify</span>
-                      </td>
-                      <td>
-                        <span class="ram-measure">~29 MiB medidos</span>
-                        <div class="ram-bar-track" aria-hidden="true">
-                          <div class="ram-bar-fill" style="width: 11.6%"></div>
-                        </div>
-                      </td>
-                      <td>
-                        <span class="ram-limit">&le; 150 MiB máximo</span>
-                        <div class="ram-bar-track" aria-hidden="true">
-                          <div class="ram-bar-fill ram-bar-fill--blue" style="width: 60%"></div>
-                        </div>
-                      </td>
-                    </tr>
-
-                    <tr>
-                      <td>
-                        <span class="ram-state-name">Fechado (daemon puro)</span>
-                        <span class="ram-state-sub">Serviço drivesyncd em Go sincronizando em silêncio</span>
-                      </td>
-                      <td>
-                        <span class="ram-measure">~15 MiB medidos</span>
-                        <div class="ram-bar-track" aria-hidden="true">
-                          <div class="ram-bar-fill" style="width: 6%"></div>
-                        </div>
-                      </td>
-                      <td>
-                        <span class="ram-limit">&le; 50 MiB máximo</span>
-                        <div class="ram-bar-track" aria-hidden="true">
-                          <div class="ram-bar-fill ram-bar-fill--blue" style="width: 20%"></div>
-                        </div>
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
+          <!-- Ponte de Medidores Calibrados (3 Estados Reais lado a lado) -->
+          <div class="meter-bridge" aria-label="Medições reais de memória RAM nos três estados do DriveSync">
+            <div class="meter-channel">
+              <div class="meter-head">
+                <span class="meter-label">Janela aberta (GTK3 + Go)</span>
+                <span class="meter-limit">Teto &le; 250 MiB</span>
               </div>
-
-              <div class="ram-table-foot">
-                Medições reais no Linux com liberação explícita de heap no motor Go
-                (<code>debug.FreeOSMemory()</code>) após cada ciclo de sincronização.
+              <div class="meter-reading">~83 MiB<span>33% do teto</span></div>
+              <div class="meter-scale-wrap">
+                <div class="meter-bar-track" aria-hidden="true">
+                  <div class="meter-bar-fill" style="width: 33.2%"></div>
+                </div>
+                <div class="meter-ticks">
+                  <span>0 MiB</span>
+                  <span>125 MiB</span>
+                  <span>250 MiB</span>
+                </div>
               </div>
+              <p class="meter-note">
+                Interface nativa completa com pastas, streaming, atividade em tempo real e grafo de
+                branches, sem navegador embutido.
+              </p>
             </div>
 
-            <!-- Seletor Interativo de 3 Perfis de Memória -->
-            <div class="profile-panel">
-              <h3>Perfis selecionáveis de memória</h3>
+            <div class="meter-channel">
+              <div class="meter-head">
+                <span class="meter-label">Segundo plano na bandeja</span>
+                <span class="meter-limit">Teto &le; 150 MiB</span>
+              </div>
+              <div class="meter-reading">~29 MiB<span>19% do teto</span></div>
+              <div class="meter-scale-wrap">
+                <div class="meter-bar-track" aria-hidden="true">
+                  <div class="meter-bar-fill" style="width: 19.3%"></div>
+                </div>
+                <div class="meter-ticks">
+                  <span>0 MiB</span>
+                  <span>75 MiB</span>
+                  <span>150 MiB</span>
+                </div>
+              </div>
+              <p class="meter-note">
+                Ícone silencioso monitorando mudanças locais via fsnotify com liberação explícita de
+                heap (<code>FreeOSMemory</code>) após cada ciclo.
+              </p>
+            </div>
+
+            <div class="meter-channel">
+              <div class="meter-head">
+                <span class="meter-label">Fechado (daemon puro)</span>
+                <span class="meter-limit">Teto &le; 50 MiB</span>
+              </div>
+              <div class="meter-reading">~15 MiB<span>30% do teto</span></div>
+              <div class="meter-scale-wrap">
+                <div class="meter-bar-track" aria-hidden="true">
+                  <div class="meter-bar-fill" style="width: 30%"></div>
+                </div>
+                <div class="meter-ticks">
+                  <span>0 MiB</span>
+                  <span>25 MiB</span>
+                  <span>50 MiB</span>
+                </div>
+              </div>
+              <p class="meter-note">
+                Serviço <code>drivesyncd</code> em Go mantendo sincronização, WebDAV e pré-montagem
+                prontos em segundo plano.
+              </p>
+            </div>
+          </div>
+
+          <!-- Seletor Interativo dos 4 Perfis Auto-Adaptativos por Hardware -->
+          <div class="profile-workbench">
+            <div class="profile-intro">
+              <h3>Perfis auto-adaptativos por hardware</h3>
               <p>
-                Ajuste workers paralelos, cache de streaming e frequência de varredura de acordo
-                com a memória disponível na sua máquina.
+                Ao iniciar em Windows, Linux ou macOS, o DriveSync lê núcleos de CPU e memória
+                física instalada e escolhe automaticamente a calibragem ideal — protegendo notebooks
+                de 4 GB contra OOM e acelerando desktops de 8 a 32 GB.
               </p>
 
-              <div class="profile-switcher" role="tablist" aria-label="Perfis de memória do DriveSync">
+              <div class="profile-switcher" role="tablist" aria-label="Perfis auto-adaptativos de hardware">
                 <button
                   type="button"
                   class="profile-btn"
                   role="tab"
                   aria-selected="false"
-                  data-ram-profile="ultralight"
+                  data-ram-profile="ultra_low"
                 >
-                  Ultra-Leve
+                  <span class="profile-btn-title">Ultra-Low</span>
+                  <span class="profile-btn-sub">2 núcleos | 4 GB RAM</span>
                 </button>
                 <button
                   type="button"
                   class="profile-btn is-active"
                   role="tab"
                   aria-selected="true"
-                  data-ram-profile="balanced"
+                  data-ram-profile="mid_gamer"
                 >
-                  Equilibrado
+                  <span class="profile-btn-title">Mid Gamer</span>
+                  <span class="profile-btn-sub">4 núcleos | 8 GB RAM</span>
                 </button>
                 <button
                   type="button"
                   class="profile-btn"
                   role="tab"
                   aria-selected="false"
-                  data-ram-profile="performance"
+                  data-ram-profile="high_gamer"
                 >
-                  Performance
+                  <span class="profile-btn-title">High Gamer</span>
+                  <span class="profile-btn-sub">6 núcleos | 16 GB RAM</span>
+                </button>
+                <button
+                  type="button"
+                  class="profile-btn"
+                  role="tab"
+                  aria-selected="false"
+                  data-ram-profile="enthusiast"
+                >
+                  <span class="profile-btn-title">Workstation</span>
+                  <span class="profile-btn-sub">8+ núcleos | 24 GB+</span>
                 </button>
               </div>
+            </div>
 
-              <div class="profile-readout" aria-live="polite">
-                <div class="profile-readout-top">
-                  <span id="profile-name" class="profile-readout-name">Perfil Equilibrado</span>
-                  <span id="profile-ram-target" class="profile-readout-ram">Alvo ~83–150 MiB</span>
+            <div class="profile-readout" aria-live="polite">
+              <div class="profile-readout-top">
+                <span id="profile-name" class="profile-readout-name">Perfil Mid Gamer (4c / 8 GB)</span>
+                <span id="profile-ram-target" class="profile-readout-ram">L1 RAM: 160 MiB</span>
+              </div>
+
+              <p id="profile-summary" class="profile-readout-desc">
+                Calibrado para a maioria dos PCs e notebooks gamers de 4 núcleos e 8 GB: agrupa 4
+                blocos contíguos por chamada HTTP/2, ativa mmap no rclone e mantém loadings curtos
+                sem competir com o jogo.
+              </p>
+
+              <div class="meter-bar-track" aria-hidden="true">
+                <div id="profile-ram-bar" class="meter-bar-fill meter-bar-fill--cobalt" style="width: 52%"></div>
+              </div>
+
+              <div class="profile-specs">
+                <div>
+                  <div class="profile-spec-k">Span Coalescing HTTP/2</div>
+                  <div id="profile-span" class="profile-spec-v">4 MiB / chamada (-75% API)</div>
                 </div>
-
-                <p id="profile-summary" class="profile-readout-desc">
-                  Configuração padrão para notebooks e desktops de uso diário, equilibrando
-                  sincronização paralela e streaming fluido de jogos e vídeos.
-                </p>
-
-                <div class="ram-bar-track" aria-hidden="true">
-                  <div id="profile-ram-bar" class="ram-bar-fill" style="width: 56%"></div>
+                <div>
+                  <div class="profile-spec-k">Leitura paralela por Range</div>
+                  <div id="profile-workers" class="profile-spec-v">8 blocos em paralelo</div>
                 </div>
-
-                <div class="profile-specs">
-                  <div class="profile-spec-item">
-                    <div class="profile-spec-k">Workers de transferência</div>
-                    <div id="profile-workers" class="profile-spec-v">3 paralelos</div>
-                  </div>
-                  <div class="profile-spec-item">
-                    <div class="profile-spec-k">Cache LRU de streaming</div>
-                    <div id="profile-cache" class="profile-spec-v">512 MiB em disco</div>
-                  </div>
-                  <div class="profile-spec-item">
-                    <div class="profile-spec-k">Header Prefetch</div>
-                    <div id="profile-prefetch" class="profile-spec-v">2 MiB automático</div>
-                  </div>
-                  <div class="profile-spec-item">
-                    <div class="profile-spec-k">Recomendado para</div>
-                    <div id="profile-ideal" class="profile-spec-v">Desktop 8 GB+</div>
-                  </div>
+                <div>
+                  <div class="profile-spec-k">Cache VFS / L1 RAM</div>
+                  <div id="profile-cache" class="profile-spec-v">160 MiB RAM + 16 GiB VFS</div>
+                </div>
+                <div>
+                  <div class="profile-spec-k">Read-ahead sequencial</div>
+                  <div id="profile-prefetch" class="profile-spec-v">3 → 10 MiB + mmap ativo</div>
                 </div>
               </div>
             </div>
@@ -1335,13 +1297,13 @@
         </div>
       </section>
 
-      <!-- Seção 6: Colaboração — Modo Drive Master & Grafo de Branches -->
-      <section id="equipes" class="section">
+      <!-- Seção 6: Colaboração — Modo Drive Master & Grafo de Branches ERD -->
+      <section id="equipes" class="section section--white">
         <div class="container">
-          <div class="section-header">
+          <div class="section-head-split">
             <h2>Pastas compartilhadas com controle por remetente e branches visuais</h2>
             <p>
-              Convide sua equipe com um código simples, filtre quem pode baixar arquivos no seu
+              Convide sua equipe com um código curto, filtre quem pode baixar arquivos no seu
               computador e aprove mudanças na branch principal por votação transparente.
             </p>
           </div>
@@ -1352,8 +1314,8 @@
                 <div>
                   <h3>Modo Drive Master: escolha de quem receber</h3>
                   <p>
-                    Clique no participante Luiz no diagrama abaixo para alternar entre pausado e
-                    aceito em tempo real.
+                    Clique no participante Luiz abaixo para alternar entre pausado e liberado ao
+                    vivo.
                   </p>
                 </div>
                 <span class="brand-version">Convite: DS-4829-KP7M</span>
@@ -1362,35 +1324,35 @@
               <div class="diagram-canvas">
                 <svg
                   id="master-svg-diagram"
-                  viewBox="0 0 840 246"
+                  viewBox="0 0 860 254"
                   role="img"
-                  aria-label="Diagrama interativo do Modo Drive Master. Clique em Luiz para alternar entre pausado e liberado."
+                  aria-label="Diagrama interativo do Modo Drive Master. Clique em Luiz para alternar entre pausado e aceito."
                 >
                   <defs>
                     <marker id="g-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                      <path d="M0 1 L10 5 L0 9 z" fill="#34d399" />
+                      <path d="M0 1 L10 5 L0 9 z" fill="#047857" />
                     </marker>
                     <marker id="g-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                      <path d="M0 1 L10 5 L0 9 z" fill="#f87171" />
+                      <path d="M0 1 L10 5 L0 9 z" fill="#b91c1c" />
                     </marker>
                     <marker id="g-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                      <path d="M0 1 L10 5 L0 9 z" fill="#60a5fa" />
+                      <path d="M0 1 L10 5 L0 9 z" fill="#1d4ed8" />
                     </marker>
                   </defs>
 
                   <!-- João -->
-                  <rect x="14" y="18" width="232" height="58" rx="10" fill="#121926" stroke="#10b981" stroke-width="1.5" />
-                  <circle cx="42" cy="47" r="14" fill="#059669" />
-                  <text x="42" y="52" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-size="13" font-weight="700" fill="#ffffff">J</text>
-                  <text x="68" y="43" font-family="Space Grotesk, sans-serif" font-size="13" font-weight="700" fill="#f1f5f9">João (Aceito)</text>
-                  <text x="68" y="61" font-family="Plus Jakarta Sans, sans-serif" font-size="11" fill="#34d399">Enviando documentos agora</text>
+                  <rect x="12" y="16" width="256" height="62" rx="8" fill="#f5f6f8" stroke="#047857" stroke-width="1.5" />
+                  <circle cx="42" cy="47" r="15" fill="#047857" />
+                  <text x="42" y="52" text-anchor="middle" font-family="Schibsted Grotesk, sans-serif" font-size="13" font-weight="700" fill="#ffffff">J</text>
+                  <text x="68" y="42" font-family="Schibsted Grotesk, sans-serif" font-size="13.5" font-weight="700" fill="#111318">João (Aceito)</text>
+                  <text x="68" y="61" font-family="Schibsted Grotesk, sans-serif" font-size="12" fill="#047857">Enviando documentos agora</text>
 
                   <!-- Ana -->
-                  <rect x="14" y="92" width="232" height="58" rx="10" fill="#121926" stroke="#3b82f6" stroke-width="1.5" />
-                  <circle cx="42" cy="121" r="14" fill="#2563eb" />
-                  <text x="42" y="126" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-size="13" font-weight="700" fill="#ffffff">A</text>
-                  <text x="68" y="117" font-family="Space Grotesk, sans-serif" font-size="13" font-weight="700" fill="#f1f5f9">Ana (Aceita)</text>
-                  <text x="68" y="135" font-family="Plus Jakarta Sans, sans-serif" font-size="11" fill="#93c5fd">Enviou assets do projeto</text>
+                  <rect x="12" y="96" width="256" height="62" rx="8" fill="#f5f6f8" stroke="#1d4ed8" stroke-width="1.5" />
+                  <circle cx="42" cy="127" r="15" fill="#1d4ed8" />
+                  <text x="42" y="132" text-anchor="middle" font-family="Schibsted Grotesk, sans-serif" font-size="13" font-weight="700" fill="#ffffff">A</text>
+                  <text x="68" y="122" font-family="Schibsted Grotesk, sans-serif" font-size="13.5" font-weight="700" fill="#111318">Ana (Aceita)</text>
+                  <text x="68" y="141" font-family="Schibsted Grotesk, sans-serif" font-size="12" fill="#1d4ed8">Enviou assets do projeto</text>
 
                   <!-- Luiz (Interativo) -->
                   <g
@@ -1401,43 +1363,55 @@
                     aria-pressed="false"
                     aria-label="Alternar permissão de recebimento para Luiz"
                   >
-                    <rect id="svg-luiz-rect" x="14" y="166" width="232" height="62" rx="10" fill="#121926" stroke="#ef4444" stroke-width="1.5" stroke-dasharray="4 3" />
-                    <circle id="svg-luiz-avatar" cx="42" cy="197" r="14" fill="#b91c1c" />
-                    <text x="42" y="202" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-size="13" font-weight="700" fill="#ffffff">L</text>
-                    <text id="svg-luiz-title" x="68" y="192" font-family="Space Grotesk, sans-serif" font-size="12.5" font-weight="700" fill="#f1f5f9">Luiz (Pausado, clique aqui)</text>
-                    <text id="svg-luiz-sub" x="68" y="211" font-family="Plus Jakarta Sans, sans-serif" font-size="11" fill="#fca5a5">Arquivos dele não descem no PC</text>
+                    <rect id="svg-luiz-rect" x="12" y="176" width="256" height="62" rx="8" fill="#fdecec" stroke="#b91c1c" stroke-width="1.5" stroke-dasharray="5 3" />
+                    <circle id="svg-luiz-avatar" cx="42" cy="207" r="15" fill="#b91c1c" />
+                    <text x="42" y="212" text-anchor="middle" font-family="Schibsted Grotesk, sans-serif" font-size="13" font-weight="700" fill="#ffffff">L</text>
+                    <text id="svg-luiz-title" x="68" y="202" font-family="Schibsted Grotesk, sans-serif" font-size="13" font-weight="700" fill="#111318">Luiz (Pausado — clique)</text>
+                    <text id="svg-luiz-sub" x="68" y="221" font-family="Schibsted Grotesk, sans-serif" font-size="12" fill="#b91c1c">Isolado apenas na nuvem</text>
                   </g>
 
                   <!-- Setas para Pasta Master -->
-                  <path d="M 250 47 L 318 98" fill="none" stroke="#34d399" stroke-width="2" class="svg-flow-line" marker-end="url(#g-green)" />
-                  <path d="M 250 121 L 316 121" fill="none" stroke="#60a5fa" stroke-width="2" class="svg-flow-line" marker-end="url(#g-blue)" />
-                  <path id="svg-path-luiz" d="M 250 197 L 318 144" fill="none" stroke="#f87171" stroke-width="2" stroke-dasharray="4 3" marker-end="url(#g-red)" />
+                  <path d="M 272 47 L 336 102" fill="none" stroke="#047857" stroke-width="2" marker-end="url(#g-green)" />
+                  <path d="M 272 127 L 334 127" fill="none" stroke="#1d4ed8" stroke-width="2" marker-end="url(#g-blue)" />
+                  <path id="svg-path-luiz" d="M 272 207 L 336 152" fill="none" stroke="#b91c1c" stroke-width="2" stroke-dasharray="5 3" marker-end="url(#g-red)" />
 
                   <!-- Pasta Master Central -->
-                  <rect x="322" y="38" width="212" height="168" rx="12" fill="#182234" stroke="#3b82f6" stroke-width="2" />
-                  <text x="428" y="70" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-size="15" font-weight="700" fill="#ffffff">Pasta Master</text>
-                  <text x="428" y="91" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="12" fill="#93c5fd">Filtro por remetente</text>
-                  <rect x="348" y="106" width="160" height="28" rx="7" fill="#0b101b" stroke="#344766" />
-                  <text x="428" y="124" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="11" fill="#f1f5f9">DS-4829-KP7M</text>
-                  <text x="428" y="158" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="11" fill="#a8b7cc">Autoria registrada por item</text>
-                  <text x="428" y="176" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="11" fill="#a8b7cc">sem remover ninguém da nuvem</text>
+                  <rect x="342" y="38" width="210" height="178" rx="10" fill="#111317" stroke="#2b303c" stroke-width="1.5" />
+                  <text x="447" y="72" text-anchor="middle" font-family="Schibsted Grotesk, sans-serif" font-size="15.5" font-weight="700" fill="#ffffff">Pasta Master</text>
+                  <text x="447" y="94" text-anchor="middle" font-family="Schibsted Grotesk, sans-serif" font-size="12.5" fill="#93c5fd">Filtro por remetente</text>
+                  <rect x="366" y="110" width="162" height="30" rx="5" fill="#1f232c" stroke="#3e4657" />
+                  <text x="447" y="130" text-anchor="middle" font-family="Chivo Mono, monospace" font-size="12" fill="#f2f4f8">DS-4829-KP7M</text>
+                  <text x="447" y="166" text-anchor="middle" font-family="Schibsted Grotesk, sans-serif" font-size="12" fill="#bcc4d3">Autoria registrada por item</text>
+                  <text x="447" y="185" text-anchor="middle" font-family="Schibsted Grotesk, sans-serif" font-size="12" fill="#bcc4d3">sem remover da nuvem</text>
 
                   <!-- Seta para Aparelho -->
-                  <path d="M 538 121 L 602 121" fill="none" stroke="#34d399" stroke-width="2.2" class="svg-flow-line" marker-end="url(#g-green)" />
+                  <path d="M 556 127 L 614 127" fill="none" stroke="#047857" stroke-width="2.2" marker-end="url(#g-green)" />
 
                   <!-- Resultado Local -->
-                  <rect x="606" y="38" width="220" height="168" rx="12" fill="#121926" stroke="#10b981" stroke-width="1.6" />
-                  <text x="716" y="70" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-size="15" font-weight="700" fill="#34d399">No seu dispositivo</text>
-                  <text x="716" y="100" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="12" fill="#f1f5f9">Chegam apenas arquivos</text>
-                  <text id="svg-master-summary-2" x="716" y="119" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="12" fill="#f1f5f9">de João e Ana, mantendo</text>
-                  <text x="716" y="138" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="12" fill="#a8b7cc">etiqueta de quem enviou</text>
-                  <text x="716" y="157" text-anchor="middle" font-family="Plus Jakarta Sans, sans-serif" font-size="12" fill="#a8b7cc">e cópia local protegida.</text>
+                  <rect x="620" y="38" width="228" height="178" rx="10" fill="#f5f6f8" stroke="#047857" stroke-width="1.5" />
+                  <text x="734" y="72" text-anchor="middle" font-family="Schibsted Grotesk, sans-serif" font-size="15" font-weight="700" fill="#047857">No seu dispositivo</text>
+                  <text x="734" y="104" text-anchor="middle" font-family="Schibsted Grotesk, sans-serif" font-size="12.5" fill="#111318">Chegam apenas arquivos</text>
+                  <text id="svg-master-summary-2" x="734" y="124" text-anchor="middle" font-family="Schibsted Grotesk, sans-serif" font-size="12.5" font-weight="600" fill="#111318">de João e Ana, mantendo</text>
+                  <text x="734" y="146" text-anchor="middle" font-family="Schibsted Grotesk, sans-serif" font-size="12.5" fill="#434c5c">etiqueta de quem enviou</text>
+                  <text x="734" y="166" text-anchor="middle" font-family="Schibsted Grotesk, sans-serif" font-size="12.5" fill="#434c5c">e cópia local protegida.</text>
                 </svg>
               </div>
 
-              <div class="diagram-hint">
-                Bloquear ou pausar alguém no DriveSync impede apenas o download na sua máquina — o
-                arquivo continua íntegro na nuvem para o resto da equipe.
+              <div class="diagram-footer">
+                <p class="diagram-hint">
+                  Bloquear ou pausar alguém no DriveSync impede apenas o download na sua máquina — o
+                  arquivo permanece íntegro no Google Drive para o resto da equipe.
+                </p>
+                <div class="diagram-controls">
+                  <button type="button" id="master-toggle-luiz-btn" class="btn btn-secondary btn-sm">
+                    Alternar permissão de Luiz
+                  </button>
+                  <div class="diagram-legend" aria-hidden="true">
+                    <span class="diagram-legend-item"><span class="legend-dot is-ok"></span>Aceito</span>
+                    <span class="diagram-legend-item"><span class="legend-dot is-cobalt"></span>Ativo</span>
+                    <span class="diagram-legend-item"><span class="legend-dot is-danger"></span>Pausado local</span>
+                  </div>
+                </div>
               </div>
             </div>
 
@@ -1445,8 +1419,8 @@
               <h3>Grafo de Branches estilo ERD</h3>
               <p>
                 Cada participante ganha uma branch e pasta pessoal protegida por autoria. Envios
-                para a branch <code>main</code> passam por Merge Request com votação livre de
-                conflitos na nuvem.
+                para a branch <code>main</code> passam por Merge Request com votação sem conflitos
+                silenciosos na nuvem.
               </p>
 
               <div class="erd-node-preview">
@@ -1487,14 +1461,14 @@
         </div>
       </section>
 
-      <!-- Seção 7: Catálogo Interativo das 42 Funcionalidades -->
-      <section id="recursos" class="section">
+      <!-- Seção 7: Índice Pesquisável de 45 Funcionalidades -->
+      <section id="recursos" class="section section--paper">
         <div class="container">
-          <div class="section-header">
-            <h2>Catálogo completo das 42 funcionalidades do DriveSync</h2>
+          <div class="section-head-split">
+            <h2>Índice completo das 45 funcionalidades integradas</h2>
             <p>
-              Pesquise por protocolo, caso de uso ou filtre por categoria para ver tudo o que já
-              vem integrado no desktop, no modo nativo Linux, na edição portátil e no Android.
+              Pesquise por protocolo, caso de uso ou filtre por área para ver tudo o que acompanha o
+              aplicativo desktop, o modo nativo Linux, a edição portátil e o Android.
             </p>
           </div>
 
@@ -1510,43 +1484,43 @@
                   id="feature-search"
                   class="search-input"
                   type="search"
-                  placeholder="Buscar por PS2, WebDAV, Pendrive, Saves, 32 GB, S3, RAM..."
+                  placeholder="Buscar por Span Coalescing, QoS, PS3, PS2, WebDAV, Pendrive, S3, RAM..."
                   autocomplete="off"
                 />
               </div>
 
               <div id="feature-count" class="catalog-count" aria-live="polite">
-                Mostrando 42 de 42 funcionalidades
+                Mostrando 45 de 45 funcionalidades
               </div>
             </div>
 
             <div class="filter-pills" role="tablist" aria-label="Filtrar funcionalidades por categoria">
               <button type="button" class="filter-pill is-active" role="tab" aria-selected="true" data-feature-cat="all">
                 <span>Todas</span>
-                <span class="filter-pill-num">42</span>
+                <span class="filter-pill-num">45</span>
               </button>
               <button type="button" class="filter-pill" role="tab" aria-selected="false" data-feature-cat="sync">
-                <span>Sincronização &amp; Master</span>
+                <span>Sincronização</span>
                 <span class="filter-pill-num">8</span>
               </button>
               <button type="button" class="filter-pill" role="tab" aria-selected="false" data-feature-cat="streaming">
                 <span>Streaming &amp; Jogos</span>
-                <span class="filter-pill-num">9</span>
+                <span class="filter-pill-num">12</span>
               </button>
               <button type="button" class="filter-pill" role="tab" aria-selected="false" data-feature-cat="services">
-                <span>Multi-Serviços</span>
+                <span>Serviços</span>
                 <span class="filter-pill-num">7</span>
               </button>
               <button type="button" class="filter-pill" role="tab" aria-selected="false" data-feature-cat="branches">
-                <span>Branches &amp; Git</span>
+                <span>Branches</span>
                 <span class="filter-pill-num">6</span>
               </button>
               <button type="button" class="filter-pill" role="tab" aria-selected="false" data-feature-cat="security">
-                <span>Segurança &amp; Cofre E2E</span>
+                <span>Segurança</span>
                 <span class="filter-pill-num">6</span>
               </button>
               <button type="button" class="filter-pill" role="tab" aria-selected="false" data-feature-cat="performance">
-                <span>Desempenho &amp; Ferramentas</span>
+                <span>Desempenho</span>
                 <span class="filter-pill-num">6</span>
               </button>
             </div>
@@ -1554,11 +1528,17 @@
 
           <div id="feature-catalog-list" class="catalog-list"></div>
 
+          <div id="feature-expand-wrap" class="catalog-expand-wrap">
+            <button type="button" id="feature-expand-btn" class="btn btn-secondary">
+              Mostrar todas as 45 funcionalidades
+            </button>
+          </div>
+
           <div id="feature-empty" class="catalog-empty" aria-live="polite">
             <h3>Nenhuma funcionalidade encontrada para essa busca</h3>
             <p>
-              Tente outro termo como "WebDAV", "PS2", "Pendrive", "Saves", "32 GB" ou volte para
-              todas as categorias.
+              Tente termos como "Span Coalescing", "WebDAV", "PS3", "PS2", "Pendrive", "Saves" ou
+              volte para todas as categorias.
             </p>
             <button type="button" id="feature-clear-btn" class="btn btn-secondary btn-sm">
               Limpar busca e filtros
@@ -1567,36 +1547,70 @@
 
           <noscript>
             <p class="cmd-note">
-              Ative o JavaScript para pesquisar e filtrar o catálogo interativo das 42
-              funcionalidades do DriveSync.
+              Ative o JavaScript para pesquisar e filtrar o índice interativo das 45 funcionalidades
+              do DriveSync.
             </p>
           </noscript>
         </div>
       </section>
     </main>
 
-    <footer class="footer">
-      <div class="container footer-inner">
-        <div class="brand">
-          <img src="assets/icon.svg" alt="" width="22" height="22" style="border-radius: 6px" />
-          <span>DriveSync</span>
+    <footer class="site-footer">
+      <div class="container">
+        <div class="footer-grid">
+          <div class="footer-brand-col">
+            <a class="brand" href="#topo">
+              <img class="brand-mark" src="assets/icon.svg" alt="" width="24" height="24" />
+              <span>DriveSync</span>
+            </a>
+            <p>
+              Central de código aberto para sincronização multi-nuvem, colaboração com branches e
+              streaming 100% nuvem com consumo mínimo de memória.
+            </p>
+          </div>
+
+          <div class="footer-col">
+            <h3>Produto</h3>
+            <ul>
+              <li><a href="#streaming">Streaming 100% Nuvem</a></li>
+              <li><a href="#gamer-live">Modo Gamer &amp; Pendrive</a></li>
+              <li><a href="#servicos">10+ Serviços Conectados</a></li>
+              <li><a href="#desempenho">Memória &amp; Perfis</a></li>
+            </ul>
+          </div>
+
+          <div class="footer-col">
+            <h3>Downloads</h3>
+            <ul>
+              <li><a href="#baixar">Windows (.exe / Portátil / .msi)</a></li>
+              <li><a href="#baixar">macOS (Apple Silicon &amp; Intel)</a></li>
+              <li><a href="#baixar">Linux (.AppImage / .deb)</a></li>
+              <li><a href="#baixar">Android (.apk)</a></li>
+            </ul>
+          </div>
+
+          <div class="footer-col">
+            <h3>Projeto</h3>
+            <ul>
+              <li>
+                <a
+                  href="https://github.com/JoaoVitorSteffenDoNascimento/DriveSync/releases"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Releases no GitHub
+                </a>
+              </li>
+              <li><a href="#equipes">Drive Master &amp; ERD</a></li>
+              <li><a href="privacy.html">Política de Privacidade</a></li>
+              <li><a href="terms.html">Termos de Uso</a></li>
+            </ul>
+          </div>
         </div>
 
-        <div class="footer-links">
-          <a href="#baixar">Baixar</a>
-          <a href="#streaming">Streaming</a>
-          <a href="#servicos">Serviços</a>
-          <a href="#desempenho">Desempenho</a>
-          <a href="#recursos">Recursos</a>
-          <a href="privacy.html">Privacidade</a>
-          <a href="terms.html">Termos de Uso</a>
-          <a
-            href="https://github.com/JoaoVitorSteffenDoNascimento/DriveSync/releases"
-            target="_blank"
-            rel="noreferrer"
-          >
-            Releases no GitHub
-          </a>
+        <div class="footer-bottom">
+          <span>DriveSync — Software livre executado localmente no seu dispositivo.</span>
+          <span class="mono">OAuth 2.0 PKCE | SQLite WAL | HTTP/2 Range 206</span>
         </div>
       </div>
     </footer>

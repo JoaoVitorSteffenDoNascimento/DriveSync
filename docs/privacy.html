@@ -5,36 +5,27 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Política de Privacidade — DriveSync</title>
     <link rel="icon" type="image/svg+xml" href="assets/icon.svg" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@600;700&display=swap"
-      rel="stylesheet"
-    />
     <link rel="stylesheet" href="styles.css?v=0.8.0" />
   </head>
   <body>
-    <div class="backdrop-grid" aria-hidden="true"></div>
-    <div class="backdrop-glow" aria-hidden="true"></div>
-
     <header class="navbar">
       <div class="container navbar-inner">
         <a class="brand" href="index.html">
-          <img src="assets/icon.svg" alt="" width="28" height="28" style="border-radius: 7px" />
+          <img class="brand-mark" src="assets/icon.svg" alt="" width="26" height="26" />
           <span>DriveSync</span>
         </a>
-        <a class="btn btn-sm" href="index.html">Voltar</a>
+        <a class="btn btn-secondary btn-sm" href="index.html">Voltar ao início</a>
       </div>
     </header>
 
     <main class="container doc-wrap">
-      <div class="doc-box">
-        <h1>Política de Privacidade — DriveSync</h1>
-        <p style="color: var(--ink-muted)"><strong>Última atualização:</strong> 17 de novembro de 2026</p>
+      <article class="doc-box">
+        <h1>Política de Privacidade</h1>
+        <p><strong>Última atualização:</strong> 29 de novembro de 2026</p>
         <p>
           O <strong>DriveSync</strong> é um aplicativo de código aberto executado localmente no
           dispositivo do usuário para sincronizar pastas escolhidas pelo próprio usuário com o
-          Google Drive.
+          Google Drive e demais provedores configurados.
         </p>
 
         <h2>1. Dados acessados via Google Drive API</h2>
@@ -44,7 +35,7 @@
         </p>
         <ul>
           <li>Listar e exibir suas pastas e pastas compartilhadas no seletor do aplicativo;</li>
-          <li>Baixar e enviar arquivos das pastas conectadas explicitamente por você;</li>
+          <li>Baixar, transmitir sob demanda e enviar arquivos das pastas conectadas explicitamente por você;</li>
           <li>
             Ler metadados de remetente/autor (<code>owners</code>, <code>lastModifyingUser</code>,
             <code>sharingUser</code>) para aplicar filtros no modo Drive Master;
@@ -59,21 +50,30 @@
         <ul>
           <li>
             <strong>Sem servidores intermediários:</strong> o DriveSync comunica-se diretamente do
-            seu aparelho com a API oficial do Google Drive.
+            seu aparelho com a API oficial de cada provedor.
           </li>
           <li>
-            <strong>Tokens locais:</strong> suas credenciais OAuth ficam armazenadas localmente no
-            seu dispositivo.
+            <strong>Tokens e índice locais:</strong> suas credenciais OAuth e o banco SQLite
+            (<code>0600</code>) ficam armazenados exclusivamente no seu dispositivo.
           </li>
         </ul>
 
         <h2>3. Revogação e contato</h2>
         <p>
-          Você pode desconectar sua conta dentro do app ou em
-          <a href="https://myaccount.google.com/permissions" target="_blank" rel="noreferrer" style="color: var(--accent-cyan)">Permissões da Conta Google</a>.
+          Você pode desconectar sua conta dentro do aplicativo ou diretamente em
+          <a href="https://myaccount.google.com/permissions" target="_blank" rel="noreferrer">Permissões da Conta Google</a>.
         </p>
         <p>Contato: <code>joaovitorsteffendonascimento@gmail.com</code></p>
-      </div>
+      </article>
     </main>
+
+    <footer class="site-footer">
+      <div class="container">
+        <div class="footer-bottom">
+          <span>DriveSync — Software livre executado localmente no seu dispositivo.</span>
+          <a href="terms.html">Termos de Uso</a>
+        </div>
+      </div>
+    </footer>
   </body>
 </html>

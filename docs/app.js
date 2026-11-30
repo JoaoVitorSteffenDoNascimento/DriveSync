@@ -1,8 +1,10 @@
+import { createHeroCoreScene, createBlockVolumeScene } from './assets/scene3d.js';
+
 const REPO_OWNER = 'JoaoVitorSteffenDoNascimento';
 const REPO_NAME = 'DriveSync';
 const LATEST_DOWNLOAD_BASE = `https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/latest/download`;
 const LATEST_RELEASE_API = `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases/latest`;
-const CACHE_KEY = 'drivesync_release_cache_v5';
+const CACHE_KEY = 'drivesync_release_cache_v6';
 
 const PLATFORM_ASSETS = {
   'win-exe': {
@@ -68,7 +70,7 @@ const PLATFORM_ASSETS = {
     filename: 'DriveSync-Linux-x64.AppImage',
     heroLabel: 'Baixar para Linux (.AppImage)',
     bannerTitle: 'Recomendado para o seu dispositivo: Linux (x86_64)',
-    bannerDesc: 'AppImage universal, além de pacotes .deb, .rpm, .pacman e Modo Nativo GTK3.',
+    bannerDesc: 'AppImage universal, pacotes .deb/.rpm/.pacman e Modo Nativo GTK3 (~83 MiB).',
     hint: 'Detectado: Linux x86_64 (AppImage universal)',
     baseLabel: 'x86_64 | AppImage universal',
     match: (name) => /\.AppImage$/i.test(name),
@@ -97,7 +99,7 @@ const PLATFORM_ASSETS = {
     filename: 'DriveSync-Android.apk',
     heroLabel: 'Baixar APK para Android',
     bannerTitle: 'Recomendado para o seu dispositivo: Android 7 ou superior',
-    bannerDesc: 'Aplicativo nativo com SAF, WorkManager em Wi-Fi e entrada rápida por código.',
+    bannerDesc: 'Aplicativo nativo em Kotlin com SAF, WorkManager em Wi-Fi e convite por código.',
     hint: 'Detectado: Android 7+ (APK oficial)',
     baseLabel: 'Android 7+ | Aplicativo .apk',
     match: (name) => /\.apk$/i.test(name),
@@ -112,12 +114,8 @@ function guessMacArchSync() {
       const ext = gl.getExtension('WEBGL_debug_renderer_info');
       if (ext) {
         const renderer = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '');
-        if (/apple/i.test(renderer) && !/intel/i.test(renderer)) {
-          return 'macos-arm64';
-        }
-        if (/intel|amd|radeon|nvidia/i.test(renderer)) {
-          return 'macos-x64';
-        }
+        if (/apple/i.test(renderer) && !/intel/i.test(renderer)) return 'macos-arm64';
+        if (/intel|amd|radeon|nvidia/i.test(renderer)) return 'macos-x64';
       }
     }
   } catch {
@@ -129,11 +127,8 @@ function guessMacArchSync() {
 function detectOS() {
   const ua = (navigator.userAgent || '').toLowerCase();
   const platform = (navigator.platform || '').toLowerCase();
-
   if (ua.includes('android')) return 'android';
-  if (ua.includes('mac os') || platform.includes('mac')) {
-    return guessMacArchSync();
-  }
+  if (ua.includes('mac os') || platform.includes('mac')) return guessMacArchSync();
   if (ua.includes('win') || platform.includes('win')) return 'windows';
   if (ua.includes('linux') || ua.includes('x11') || platform.includes('linux')) return 'linux';
   return 'windows';
@@ -146,11 +141,8 @@ async function refineMacArchAsync(initialOS, onDetected) {
   try {
     const info = await uaData.getHighEntropyValues(['architecture']);
     const arch = String(info?.architecture || '').toLowerCase();
-    if (arch === 'arm' || arch === 'arm64') {
-      onDetected('macos-arm64');
-    } else if (arch === 'x86' || arch === 'x86_64') {
-      onDetected('macos-x64');
-    }
+    if (arch === 'arm' || arch === 'arm64') onDetected('macos-arm64');
+    else if (arch === 'x86' || arch === 'x86_64') onDetected('macos-x64');
   } catch {
     // Keep synchronous heuristic
   }
@@ -180,7 +172,7 @@ function showToast(message) {
   }, 3200);
 }
 
-/* Mobile Navbar Toggle */
+/* Mobile Navbar Toggle + Escape support */
 function initMobileNav() {
   const toggle = document.getElementById('nav-menu-toggle');
   const nav = document.getElementById('primary-nav');
@@ -199,75 +191,87 @@ function initMobileNav() {
   nav.querySelectorAll('a').forEach((link) => {
     link.addEventListener('click', () => setOpen(false));
   });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && nav.classList.contains('is-open')) {
+      setOpen(false);
+      toggle.focus();
+    }
+  });
 }
 
-/* Hero Live Workbench (Sync / Streaming PS2 / Drive Master) */
-function initHeroWorkbench() {
-  const tabs = Array.from(document.querySelectorAll('[data-wb-mode]'));
+/* Hero 3D Artifact & Mode Telemetry Controller */
+function initHeroArtifact() {
+  const viewport = document.getElementById('hero-3d-viewport');
+  const explodeBtn = document.getElementById('hero-3d-explode-btn');
+  const resetBtn = document.getElementById('hero-3d-reset-btn');
+  const readoutEl = document.getElementById('hero-3d-readout');
   const statusTitle = document.getElementById('wb-status-title');
   const statusMeta = document.getElementById('wb-status-meta');
   const telemetryBox = document.getElementById('wb-telemetry-lines');
+  const tabs = Array.from(document.querySelectorAll('[data-wb-mode]'));
 
-  const els = {
-    src1Title: document.getElementById('wb-src1-title'),
-    src1Sub: document.getElementById('wb-src1-sub'),
-    src1Meta: document.getElementById('wb-src1-meta'),
-    src2Title: document.getElementById('wb-src2-title'),
-    src2Sub: document.getElementById('wb-src2-sub'),
-    src2Meta: document.getElementById('wb-src2-meta'),
-    engMode: document.getElementById('wb-eng-mode'),
-    engPill: document.getElementById('wb-eng-pill'),
-    dst1Title: document.getElementById('wb-dst1-title'),
-    dst1Sub: document.getElementById('wb-dst1-sub'),
-    dst1Meta: document.getElementById('wb-dst1-meta'),
-    dst2Title: document.getElementById('wb-dst2-title'),
-    dst2Sub: document.getElementById('wb-dst2-sub'),
-    dst2Meta: document.getElementById('wb-dst2-meta'),
-  };
+  let sceneApi = null;
+  if (viewport) {
+    sceneApi = createHeroCoreScene(viewport, {
+      onReady: () => {
+        viewport.classList.add('has-webgl');
+      },
+    });
+  }
+
+  let currentModeKey = 'sync';
+  let isExploded = false;
 
   const MODES = {
     sync: {
       status: 'Motor drivesyncd ativo',
-      meta: 'Daemon 15 MiB | 127.0.0.1:47821',
-      src1: ['Google Drive', 'OAuth PKCE direto', 'keep_local ativo'],
-      src2: ['GitHub e S3 / R2', '10+ conectores', 'Trava 4 GiB ativa'],
-      eng: ['Motor Go + SQLite', 'RAM ~15 MiB'],
-      dst1: ['Desktop e Mac', 'Win, Linux, macOS', 'fsnotify em tempo real'],
-      dst2: ['Android e LAN', 'SAF + WorkManager', 'Mesma conta Google'],
+      meta: 'Daemon 15 MiB | 127.0.0.1:47831',
+      readout: 'Multi-Nuvem / Motor Go + SQLite',
+      readoutExploded: 'Vista explodida / Motor Go + SQLite',
       lines: [
-        { tag: 'SYNC', cls: '', msg: 'Projeto-Web/schema.sql enviado para Google Drive', val: '42 ms' },
+        { tag: 'SYNC', cls: '', msg: 'Projeto-Web/schema.sql enviado direto via HTTP/2', val: '42 ms' },
         { tag: 'GUARD', cls: 'is-blue', msg: 'keep_local preservou cópia local de Contrato-v3.pdf', val: 'Seguro' },
-        { tag: 'LIMIT', cls: 'is-amber', msg: 'Trava 4 GiB validando fila de envio (0 bloqueios)', val: 'OK' },
+        { tag: 'QOS', cls: 'is-amber', msg: 'Transporte dedicado de streaming isolado de uploads', val: 'Ativo' },
       ],
     },
     stream: {
-      status: 'Servidor HTTP Range + WebDAV ativo',
-      meta: 'Cache LRU 130 MiB | Prefetch 2 MiB',
-      src1: ['Biblioteca na Nuvem', 'ISOs PS2 e Vídeos 4K', '4,00 GiB remoto'],
-      src2: ['Cache LRU Local', 'Somente blocos lidos', '96,8% disco poupado'],
-      eng: ['Range 206 + WebDAV', 'RAM ~22 MiB'],
-      dst1: ['PCSX2 / OPL', 'Leitura por setor', 'Latência 1,2 ms'],
-      dst2: ['Finder / Z: / MPV', 'Unidade de rede', 'Link LAN + QR Code'],
+      status: 'Streaming 100% Nuvem (Span HTTP/2)',
+      meta: 'L1 RAM Zero-Alloc | 178 MiB/s HIT',
+      readout: 'Streaming / Span HTTP/2 + Cache L1',
+      readoutExploded: 'Vista explodida / Span HTTP/2',
       lines: [
-        { tag: 'PREFETCH', cls: 'is-blue', msg: 'Header ISO-9660 carregado (0–2097151 bytes)', val: '2,0 MiB' },
-        { tag: 'HTTP 206', cls: '', msg: 'GET /stream/PS2/Shadow.iso bytes=419430400-419561471', val: '1,2 ms HIT' },
-        { tag: 'LRU', cls: 'is-amber', msg: 'Disco local em 130 MiB de 4,00 GiB (sem baixar tudo)', val: '96,8% livre' },
+        { tag: 'SPAN x4', cls: 'is-blue', msg: 'GET /dav/DarkSouls/data.bdt coalesceu 4 blocos em 1 chamada', val: '-75% API' },
+        { tag: 'L1 RAM', cls: '', msg: 'Leitura quente servida direto da RAM sem duplicar no disco', val: '178 MiB/s' },
+        { tag: 'TRACE', cls: 'is-amber', msg: 'Access-Pattern Learning pré-aqueceu a ordem real de boot', val: 'Prioridade #0' },
       ],
     },
     master: {
       status: 'Drive Master e Grafo de Branches',
       meta: 'Convite DS-4829-KP7M | 3/3 votos',
-      src1: ['João e Ana', 'Remetentes aceitos', 'Branches pessoais'],
-      src2: ['Luiz (Pausado)', 'Isolado no PC local', 'Intacto no Drive'],
-      eng: ['Filtro + Votação', 'RAM ~18 MiB'],
-      dst1: ['Branch main', 'Merge Request #14', 'Quórum >= 3 votos'],
-      dst2: ['Pasta Pessoal', 'Protegida por autoria', 'Sincronizada com main'],
+      readout: 'Drive Master / Filtro por remetente',
+      readoutExploded: 'Vista explodida / Drive Master',
       lines: [
-        { tag: 'MASTER', cls: '', msg: 'Arquivo de Ana aceito e identificado na pasta local', val: 'Recebido' },
-        { tag: 'FILTER', cls: 'is-amber', msg: 'Envio de Luiz mantido na nuvem (remetente pausado)', val: 'Filtrado' },
-        { tag: 'MERGE', cls: 'is-blue', msg: 'MR #14 atingiu 3 votos únicos e atualizou main', val: 'Aprovado' },
+        { tag: 'MASTER', cls: '', msg: 'Envio de Ana recebido com etiqueta de autoria preservada', val: 'Aceito' },
+        { tag: 'FILTER', cls: 'is-amber', msg: 'Módulo de Luiz isolado na nuvem sem baixar na sua máquina', val: 'Pausado' },
+        { tag: 'MERGE', cls: 'is-blue', msg: 'MR #14 atingiu 3 votos únicos e promoveu para main', val: 'Aprovado' },
       ],
     },
+  };
+
+  const setExplodedState = (val) => {
+    isExploded = Boolean(val);
+    if (explodeBtn) {
+      explodeBtn.classList.toggle('is-active', isExploded);
+      explodeBtn.setAttribute('aria-pressed', isExploded ? 'true' : 'false');
+    }
+    const modeData = MODES[currentModeKey];
+    if (readoutEl && modeData) {
+      readoutEl.textContent = isExploded ? modeData.readoutExploded : modeData.readout;
+    }
+    if (sceneApi) {
+      sceneApi.setExploded(isExploded);
+    }
   };
 
   const renderTelemetry = (lines) => {
@@ -297,6 +301,7 @@ function initHeroWorkbench() {
   const applyMode = (modeKey) => {
     const data = MODES[modeKey];
     if (!data) return;
+    currentModeKey = modeKey;
 
     tabs.forEach((tab) => {
       const active = tab.getAttribute('data-wb-mode') === modeKey;
@@ -306,27 +311,13 @@ function initHeroWorkbench() {
 
     if (statusTitle) statusTitle.textContent = data.status;
     if (statusMeta) statusMeta.textContent = data.meta;
-
-    if (els.src1Title) els.src1Title.textContent = data.src1[0];
-    if (els.src1Sub) els.src1Sub.textContent = data.src1[1];
-    if (els.src1Meta) els.src1Meta.textContent = data.src1[2];
-
-    if (els.src2Title) els.src2Title.textContent = data.src2[0];
-    if (els.src2Sub) els.src2Sub.textContent = data.src2[1];
-    if (els.src2Meta) els.src2Meta.textContent = data.src2[2];
-
-    if (els.engMode) els.engMode.textContent = data.eng[0];
-    if (els.engPill) els.engPill.textContent = data.eng[1];
-
-    if (els.dst1Title) els.dst1Title.textContent = data.dst1[0];
-    if (els.dst1Sub) els.dst1Sub.textContent = data.dst1[1];
-    if (els.dst1Meta) els.dst1Meta.textContent = data.dst1[2];
-
-    if (els.dst2Title) els.dst2Title.textContent = data.dst2[0];
-    if (els.dst2Sub) els.dst2Sub.textContent = data.dst2[1];
-    if (els.dst2Meta) els.dst2Meta.textContent = data.dst2[2];
-
     renderTelemetry(data.lines);
+
+    if (sceneApi) {
+      sceneApi.setMode(modeKey);
+    }
+
+    setExplodedState(modeKey === 'stream');
   };
 
   tabs.forEach((tab) => {
@@ -336,29 +327,28 @@ function initHeroWorkbench() {
     });
   });
 
-  const NODE_HINTS = {
-    source: 'Conexão direta via OAuth 2.0 PKCE sem passar por servidores intermediários.',
-    secondary: 'Suporte unificado a GitHub, GitLab, S3/R2/MinIO/B2, WebDAV, Dropbox, OneDrive e Rclone.',
-    engine: 'Daemon drivesyncd escrito em Go com SQLite WAL (0600) e teto rígido de memória.',
-    target1: 'Desktop nativo no Windows, macOS (ARM64 e Intel) e Linux (AppImage, .deb, .rpm, .pacman e GTK3).',
-    target2: 'Android com Storage Access Framework (SAF), WorkManager e acesso rápido na rede local.',
-  };
-
-  document.querySelectorAll('[data-wb-node]').forEach((node) => {
-    node.addEventListener('click', () => {
-      const key = node.getAttribute('data-wb-node') || '';
-      if (NODE_HINTS[key]) showToast(NODE_HINTS[key]);
+  if (explodeBtn) {
+    explodeBtn.addEventListener('click', () => {
+      setExplodedState(!isExploded);
     });
-  });
+  }
+
+  if (resetBtn) {
+    resetBtn.addEventListener('click', () => {
+      if (sceneApi) sceneApi.resetView();
+    });
+  }
 
   applyMode('sync');
 }
 
-/* Interactive Streaming & Games Lab (PS2 / WebDAV / 4K LAN + QR Code) */
+/* Interactive Streaming Lab + Synced 3D 32-Sector Volume */
 function initStreamingLab(initialOS) {
   const scenarioTabs = Array.from(document.querySelectorAll('[data-stream-scenario]'));
   const osBtns = Array.from(document.querySelectorAll('[data-cmd-os]'));
   const blockGrid = document.getElementById('stream-block-grid');
+  const volume3dContainer = document.getElementById('stream-3d-volume');
+  const spanReadoutEl = document.getElementById('stream-span-readout');
   const seekBtn = document.getElementById('stream-seek-btn');
   const seekLabel = document.getElementById('stream-seek-label');
   const resetBtn = document.getElementById('stream-reset-btn');
@@ -382,31 +372,64 @@ function initStreamingLab(initialOS) {
 
   const TOTAL_BLOCKS = 32;
   const SCENARIOS = {
+    pc: {
+      title: 'Jogos de PC e PS3 rodando direto da nuvem sem duplicar no SSD',
+      desc: 'O DriveSync agrupa 2 a 8 blocos contíguos numa única chamada HTTP/2 (Span Coalescing), mantém blocos quentes em RAM a 178+ MiB/s e pausa uploads de fundo enquanto o jogo está em loading.',
+      fileLabel: 'DarkSoulsRemastered / data.bdt (6,86 GiB)',
+      totalMiB: 7024,
+      blockMiB: 220,
+      spanSize: 3,
+      spanText: 'Span x4 HTTP/2 (-75% API)',
+      baseRam: 24,
+      seekBtnText: 'Simular loading (Span 206)',
+      initialCached: [0, 1, 2, 3, 10],
+      showLan: false,
+      endpoint: '/dav/jogos/DARK-SOULS/data.bdt',
+      commands: {
+        linux: {
+          shell: 'bash (Linux — FUSE + Wine / RPCS3)',
+          code: 'curl -s -X POST http://127.0.0.1:47831/api/stream/play -H "X-DriveSync-Token: $DRIVESYNC_TOKEN" -d \'{"folderId":"jogos","relativePath":"Biblioteca/PC/DARK SOULS REMASTERED/DarkSoulsRemastered.exe"}\'',
+          note: 'No clique em Jogar, o DriveSync pré-aquece na ordem real de boot gravada na sessão anterior e monta um overlay gravável apenas para saves e arquivos .ini.',
+        },
+        windows: {
+          shell: 'PowerShell (Windows — Nativo + WinFsp / WebDAV)',
+          code: 'Invoke-RestMethod -Method Post -Uri http://127.0.0.1:47831/api/stream/play -Headers @{"X-DriveSync-Token"=$env:DRIVESYNC_TOKEN} -Body \'{"folderId":"jogos","relativePath":"Biblioteca/PC/DARK SOULS REMASTERED/DarkSoulsRemastered.exe"}\'',
+          note: 'Executa o binário Windows nativamente a partir do disco virtual com rclone oculto em prioridade reduzida (BELOW_NORMAL) para zero engasgos.',
+        },
+        macos: {
+          shell: 'zsh (macOS — Finder WebDAV / CrossOver)',
+          code: 'open "http://127.0.0.1:47832/dav/" && curl -s http://127.0.0.1:47831/api/stream/status',
+          note: 'Expõe a biblioteca inteira como volume WebDAV local com cache L1 em RAM ajustado automaticamente ao Apple Silicon ou Intel.',
+        },
+      },
+    },
     ps2: {
-      title: 'ISO de PS2 (4,0 GB) rodando direto no PCSX2 / OPL',
-      desc: 'Ao abrir a ISO, o DriveSync baixa apenas os 2 MiB iniciais de tabela de setores (Header Prefetch) e busca o restante em blocos conforme o jogo muda de fase.',
+      title: 'ISO de PS2 (4,0 GiB) rodando direto no PCSX2 / OPL',
+      desc: 'Ao abrir a ISO, o DriveSync pré-aquece o cabeçalho ISO-9660 e o rodapé de índices (TOC Pre-Warm) e busca o restante em blocos sob demanda conforme o jogo muda de fase.',
       fileLabel: 'Shadow-of-the-Colossus.iso (4,00 GiB)',
       totalMiB: 4096,
       blockMiB: 128,
+      spanSize: 2,
+      spanText: 'TOC + Span x2 HTTP/2',
       baseRam: 22,
-      seekBtnText: 'Simular leitura de fase (HTTP 206)',
+      seekBtnText: 'Simular leitura de fase (206)',
       initialCached: [0, 1, 7],
       showLan: false,
-      endpoint: '/stream/Jogos-PS2/Shadow-of-the-Colossus.iso',
+      endpoint: '/dav/Jogos-PS2/Shadow-of-the-Colossus.iso',
       commands: {
         linux: {
-          shell: 'bash (Linux — GVFS + PCSX2)',
-          code: 'gio mount dav://127.0.0.1:47821/webdav/Jogos-PS2 && pcsx2-qt "/run/user/$UID/gvfs/dav:host=127.0.0.1,port=47821,ssl=false,prefix=%2Fwebdav%2FJogos-PS2/Shadow-of-the-Colossus.iso"',
-          note: 'Monta a biblioteca do Drive em espaço de usuário (sem root) e abre a ISO diretamente no PCSX2 lendo só os setores necessários.',
+          shell: 'bash (Linux — FUSE + PCSX2)',
+          code: 'gio mount dav://127.0.0.1:47832/dav/ && pcsx2-qt "/run/user/$UID/gvfs/dav:host=127.0.0.1,port=47832,ssl=false,prefix=%2Fdav/Shadow-of-the-Colossus.iso"',
+          note: 'Monta a biblioteca em espaço de usuário (sem root) e abre a ISO diretamente no PCSX2 lendo apenas os setores requisitados.',
         },
         windows: {
           shell: 'PowerShell (Windows — Unidade Z: + PCSX2)',
-          code: 'net use Z: http://127.0.0.1:47821/webdav/Jogos-PS2 /persistent:no; Start-Process "pcsx2-qt.exe" "Z:\\Shadow-of-the-Colossus.iso"',
-          note: 'Mapeia a pasta da nuvem na letra Z: pelo cliente WebDAV nativo do Windows e inicia a ISO no PCSX2 ou aponta a mesma porta no OPL.',
+          code: 'net use Z: http://127.0.0.1:47832/dav/ /persistent:no; Start-Process "pcsx2-qt.exe" "Z:\\Shadow-of-the-Colossus.iso"',
+          note: 'Mapeia a pasta da nuvem na letra Z: pelo cliente WebDAV nativo do Windows e inicia a ISO no PCSX2 ou OPL na LAN.',
         },
         macos: {
           shell: 'zsh (macOS — Finder WebDAV + PCSX2)',
-          code: 'osascript -e \'mount volume "http://127.0.0.1:47821/webdav/Jogos-PS2"\' && open -a PCSX2 "/Volumes/Jogos-PS2/Shadow-of-the-Colossus.iso"',
+          code: 'osascript -e \'mount volume "http://127.0.0.1:47832/dav/"\' && open -a PCSX2 "/Volumes/dav/Shadow-of-the-Colossus.iso"',
           note: 'Monta o volume WebDAV no Finder sem extensões de kernel e carrega a imagem no PCSX2 com cache LRU local.',
         },
       },
@@ -417,69 +440,81 @@ function initStreamingLab(initialOS) {
       fileLabel: 'Drive-Projetos/Arquivos-Brutos.tar (4,00 GiB)',
       totalMiB: 4096,
       blockMiB: 128,
+      spanSize: 2,
+      spanText: 'WebDAV O(1) / PutRAMOnly',
       baseRam: 19,
-      seekBtnText: 'Simular abertura de arquivo (PROPFIND + 206)',
+      seekBtnText: 'Ler arquivo (PROPFIND + 206)',
       initialCached: [0, 3],
       showLan: false,
-      endpoint: '/webdav/Drive-Projetos/Arquivos-Brutos.tar',
+      endpoint: '/dav/Drive-Projetos/Arquivos-Brutos.tar',
       commands: {
         linux: {
           shell: 'bash (Linux — gio mount)',
-          code: 'gio mount dav://127.0.0.1:47821/webdav/Drive-Projetos',
+          code: 'gio mount dav://127.0.0.1:47832/dav/',
           note: 'A pasta aparece imediatamente no Nautilus, Dolphin ou Thunar como unidade de rede montada pelo usuário.',
         },
         windows: {
           shell: 'CMD / PowerShell (Windows — Unidade Z:)',
-          code: 'net use Z: http://127.0.0.1:47821/webdav/Drive-Projetos /persistent:no',
+          code: 'net use Z: http://127.0.0.1:47832/dav/ /persistent:no',
           note: 'Cria a unidade Z: no Explorador de Arquivos do Windows usando apenas o cliente WebDAV nativo do sistema.',
         },
         macos: {
           shell: 'zsh (macOS — Finder)',
-          code: 'osascript -e \'mount volume "http://127.0.0.1:47821/webdav/Drive-Projetos"\'',
+          code: 'osascript -e \'mount volume "http://127.0.0.1:47832/dav/"\'',
           note: 'Equivale a Finder > Ir > Conectar ao Servidor (Cmd+K) apontando para o servidor WebDAV local do DriveSync.',
         },
       },
     },
     media: {
       title: 'Streaming de vídeo 4K com seek instantâneo e Link LAN + QR Code',
-      desc: 'Abra filmes em 4K direto da nuvem no MPV, VLC ou Smart TV na mesma rede Wi-Fi. Avançar na linha do tempo dispara apenas o bloco solicitado em HTTP 206.',
+      desc: 'Abra filmes em 4K direto da nuvem no MPV, VLC ou Smart TV na mesma rede Wi-Fi. Avançar na linha do tempo dispara apenas o trecho solicitado em HTTP 206.',
       fileLabel: 'Filmes/Duna-4K-HDR.mkv (8,00 GiB)',
       totalMiB: 8192,
       blockMiB: 256,
+      spanSize: 3,
+      spanText: 'Seek 4K / Link LAN + QR',
       baseRam: 24,
       seekBtnText: 'Avançar na timeline (Seek 4K)',
-      initialCached: [0, 1, 14],
+      initialCached: [0, 1, 14, 15],
       showLan: true,
       endpoint: '/stream/Filmes/Duna-4K-HDR.mkv',
       commands: {
         linux: {
           shell: 'bash (Linux — MPV / VLC)',
-          code: 'mpv "http://192.168.1.42:47821/stream/Filmes/Duna-4K-HDR.mkv?token=ds_lan_9f2a"',
+          code: 'mpv "http://192.168.1.42:47832/stream/Filmes/Duna-4K-HDR.mkv?token=ds_lan_9f2a"',
           note: 'O MPV lê o índice MKV nos primeiros 2 MiB e usa HTTP Byte-Range ao pular para qualquer minuto do filme.',
         },
         windows: {
           shell: 'PowerShell (Windows — VLC)',
-          code: 'vlc.exe "http://192.168.1.42:47821/stream/Filmes/Duna-4K-HDR.mkv?token=ds_lan_9f2a"',
+          code: 'vlc.exe "http://192.168.1.42:47832/stream/Filmes/Duna-4K-HDR.mkv?token=ds_lan_9f2a"',
           note: 'Funciona no VLC, MPV ou navegador da Smart TV na mesma rede Wi-Fi usando o token temporário da sessão.',
         },
         macos: {
           shell: 'zsh (macOS — VLC / IINA)',
-          code: 'open -a VLC "http://192.168.1.42:47821/stream/Filmes/Duna-4K-HDR.mkv?token=ds_lan_9f2a"',
-          note: 'Você também pode escanear o QR Code ao lado com a câmera do celular ou tablet para abrir na mesma rede LAN.',
+          code: 'open -a VLC "http://192.168.1.42:47832/stream/Filmes/Duna-4K-HDR.mkv?token=ds_lan_9f2a"',
+          note: 'Escaneie o QR Code ao lado com a câmera do celular ou tablet para abrir o vídeo na mesma rede LAN.',
         },
       },
     },
   };
 
-  let currentScenario = 'ps2';
+  let currentScenario = 'pc';
   let currentCmdOS = initialOS.startsWith('macos')
     ? 'macos'
     : initialOS === 'linux'
       ? 'linux'
       : 'windows';
-  let cachedBlocks = new Set([0, 1, 7]);
-  let activeBlock = 7;
+  let cachedBlocks = new Set([0, 1, 2, 3, 10]);
+  let activeBlock = 10;
+  let activeSpan = [10];
   let logEntries = [];
+
+  let volumeApi = null;
+  if (volume3dContainer) {
+    volumeApi = createBlockVolumeScene(volume3dContainer, (clickedIndex) => {
+      triggerBlockRead(clickedIndex);
+    });
+  }
 
   const formatGiB = (mib) => `${(mib / 1024).toFixed(2).replace('.', ',')} GiB`;
 
@@ -491,6 +526,7 @@ function initStreamingLab(initialOS) {
       row.className = 'stream-log-entry';
 
       const left = document.createElement('span');
+      left.className = 'stream-log-req';
       left.textContent = entry.req;
 
       const right = document.createElement('span');
@@ -517,6 +553,7 @@ function initStreamingLab(initialOS) {
 
   const renderBlocksAndMetrics = (lastHit = true) => {
     const cfg = SCENARIOS[currentScenario];
+    const spanSet = new Set(activeSpan);
     blockGrid.innerHTML = '';
 
     for (let i = 0; i < TOTAL_BLOCKS; i += 1) {
@@ -524,27 +561,30 @@ function initStreamingLab(initialOS) {
       cell.type = 'button';
       cell.className = 'block-cell';
 
-      let stateDesc = 'Somente na nuvem';
+      let stateDesc = 'Somente na nuvem (0 B locais)';
       if (i === 0) {
         cell.classList.add('is-prefetch');
         stateDesc = 'Header Prefetch 2 MiB';
-      } else if (i === activeBlock) {
+      } else if (i === activeBlock || spanSet.has(i)) {
         cell.classList.add('is-reading');
-        stateDesc = 'Leitura ativa HTTP 206';
+        stateDesc = 'Rajada Span HTTP 206';
       } else if (cachedBlocks.has(i)) {
         cell.classList.add('is-cached');
-        stateDesc = 'Em cache LRU local';
+        stateDesc = 'Cache L1 RAM / LRU';
       }
 
-      cell.setAttribute('aria-label', `Bloco ${i + 1} de ${TOTAL_BLOCKS}: ${stateDesc}`);
-      cell.title = `Bloco #${i + 1} (${i * cfg.blockMiB}–${(i + 1) * cfg.blockMiB} MiB): ${stateDesc}`;
+      cell.setAttribute('aria-label', `Setor ${i + 1} de ${TOTAL_BLOCKS}: ${stateDesc}`);
+      cell.title = `Setor #${i + 1} (${i * cfg.blockMiB}–${(i + 1) * cfg.blockMiB} MiB): ${stateDesc}`;
       cell.addEventListener('click', () => triggerBlockRead(i));
       blockGrid.appendChild(cell);
     }
 
-    // Block 0 counts as 2 MiB header prefetch; each additional cached block simulates realistic 48 MiB active working set
+    if (volumeApi) {
+      volumeApi.syncBlocks(cachedBlocks, activeBlock, activeSpan);
+    }
+
     const extraCachedCount = Math.max(0, cachedBlocks.size - 1);
-    const localMiB = 2 + extraCachedCount * 48;
+    const localMiB = 2 + extraCachedCount * 42;
     const savedPct = Math.max(0, 100 - (localMiB / cfg.totalMiB) * 100);
     const ramMiB = cfg.baseRam + Math.min(8, Math.floor(extraCachedCount / 2));
 
@@ -552,7 +592,7 @@ function initStreamingLab(initialOS) {
     if (savedEl) savedEl.textContent = `${savedPct.toFixed(1).replace('.', ',')}%`;
     if (ramEl) ramEl.textContent = `${ramMiB} MiB`;
     if (latencyEl) {
-      latencyEl.textContent = lastHit ? '0,9 ms (Cache HIT)' : '38 ms (Range 206)';
+      latencyEl.textContent = lastHit ? '0,9 ms (L1 HIT)' : '34 ms (Span 206)';
     }
   };
 
@@ -560,23 +600,39 @@ function initStreamingLab(initialOS) {
     const cfg = SCENARIOS[currentScenario];
     const wasCached = cachedBlocks.has(targetIndex);
     activeBlock = targetIndex;
-    cachedBlocks.add(targetIndex);
 
-    // Keep LRU cache bounded visually at 10 blocks max
-    if (cachedBlocks.size > 10) {
-      for (const idx of cachedBlocks) {
-        if (idx !== 0 && idx !== targetIndex) {
-          cachedBlocks.delete(idx);
-          break;
+    // Coalesce contiguous blocks into a single HTTP/2 span fetch on miss
+    const span = [targetIndex];
+    if (!wasCached && cfg.spanSize > 1) {
+      for (let step = 1; step < cfg.spanSize; step += 1) {
+        const next = targetIndex + step;
+        if (next < TOTAL_BLOCKS && !cachedBlocks.has(next)) {
+          span.push(next);
         }
       }
     }
+    activeSpan = span;
+    span.forEach((b) => cachedBlocks.add(b));
+
+    while (cachedBlocks.size > 12) {
+      let removed = false;
+      for (const idx of cachedBlocks) {
+        if (idx !== 0 && !span.includes(idx)) {
+          cachedBlocks.delete(idx);
+          removed = true;
+          break;
+        }
+      }
+      if (!removed) break;
+    }
 
     const startByte = targetIndex * cfg.blockMiB * 1024 * 1024;
-    const endByte = startByte + 131071;
+    const endByte = startByte + span.length * 1048576 - 1;
     logEntries.unshift({
       req: `GET ${cfg.endpoint} bytes=${startByte}-${endByte}`,
-      status: wasCached ? '206 HIT (0,9 ms)' : '206 Nuvem -> LRU (38 ms)',
+      status: wasCached
+        ? '206 L1 RAM HIT (0,9 ms)'
+        : `206 Span x${span.length} -> L1 (34 ms)`,
       isMiss: !wasCached,
     });
 
@@ -590,6 +646,7 @@ function initStreamingLab(initialOS) {
     currentScenario = key;
     cachedBlocks = new Set(cfg.initialCached);
     activeBlock = cfg.initialCached[cfg.initialCached.length - 1] || 1;
+    activeSpan = [activeBlock];
 
     scenarioTabs.forEach((tab) => {
       const active = tab.getAttribute('data-stream-scenario') === key;
@@ -600,6 +657,7 @@ function initStreamingLab(initialOS) {
     if (titleEl) titleEl.textContent = cfg.title;
     if (descEl) descEl.textContent = cfg.desc;
     if (fileEl) fileEl.textContent = cfg.fileLabel;
+    if (spanReadoutEl) spanReadoutEl.textContent = cfg.spanText;
     if (seekLabel) seekLabel.textContent = cfg.seekBtnText;
     if (lanPanel) lanPanel.classList.toggle('is-visible', Boolean(cfg.showLan));
 
@@ -610,8 +668,8 @@ function initStreamingLab(initialOS) {
         isMiss: false,
       },
       {
-        req: `GET ${cfg.endpoint} bytes=${activeBlock * cfg.blockMiB * 1048576}-${activeBlock * cfg.blockMiB * 1048576 + 131071}`,
-        status: '206 HIT (0,9 ms)',
+        req: `GET ${cfg.endpoint} bytes=${activeBlock * cfg.blockMiB * 1048576}-${activeBlock * cfg.blockMiB * 1048576 + 1048575}`,
+        status: '206 L1 RAM HIT (0,9 ms)',
         isMiss: false,
       },
     ];
@@ -657,6 +715,7 @@ function initStreamingLab(initialOS) {
       const cfg = SCENARIOS[currentScenario];
       cachedBlocks = new Set([0]);
       activeBlock = 0;
+      activeSpan = [0];
       logEntries.unshift({
         req: `LRU FLUSH ${cfg.endpoint}`,
         status: 'Cache limpo (2 MiB)',
@@ -685,54 +744,65 @@ function initStreamingLab(initialOS) {
     });
   }
 
-  applyScenario('ps2');
+  applyScenario('pc');
 }
 
-/* Interactive Memory Profiles Selector */
+/* Interactive Auto-Adaptive Hardware Profiles (v3.1 Architecture) */
 function initMemoryProfiles() {
   const buttons = Array.from(document.querySelectorAll('[data-ram-profile]'));
   const nameEl = document.getElementById('profile-name');
   const ramEl = document.getElementById('profile-ram-target');
   const summaryEl = document.getElementById('profile-summary');
   const barEl = document.getElementById('profile-ram-bar');
+  const spanEl = document.getElementById('profile-span');
   const workersEl = document.getElementById('profile-workers');
   const cacheEl = document.getElementById('profile-cache');
   const prefetchEl = document.getElementById('profile-prefetch');
-  const idealEl = document.getElementById('profile-ideal');
 
   const PROFILES = {
-    ultralight: {
-      name: 'Perfil Ultra-Leve',
-      ram: 'Alvo ~60–95 MiB',
+    ultra_low: {
+      name: 'Perfil Ultra-Low (2 núcleos / até 4 GB)',
+      ram: 'L1 RAM: 24 MiB',
       summary:
-        'Minimiza buffers em RAM e executa uma transferência por vez com liberação frequente de memória para o sistema operacional.',
-      barPct: 36,
-      workers: '1 worker dedicado',
-      cache: '128 MiB em disco',
-      prefetch: '1 MiB conservador',
-      ideal: 'Notebooks 4 GB / PCs antigos',
+        'Protege notebooks de entrada e máquinas de 4 GB contra OOM mantendo GOMEMLIMIT enxuto, Span de 2 blocos e Zero dupla escrita em disco.',
+      barPct: 22,
+      span: '2 MiB / chamada (-50% API)',
+      workers: '4 blocos em paralelo',
+      cache: '24 MiB RAM + 6 GiB VFS',
+      prefetch: '2 → 6 MiB conservador',
     },
-    balanced: {
-      name: 'Perfil Equilibrado',
-      ram: 'Alvo ~83–150 MiB',
+    mid_gamer: {
+      name: 'Perfil Mid Gamer (4 núcleos / 8 GB)',
+      ram: 'L1 RAM: 160 MiB',
       summary:
-        'Configuração padrão para notebooks e desktops de uso diário, equilibrando sincronização paralela e streaming fluido de jogos e vídeos.',
-      barPct: 56,
-      workers: '3 paralelos',
-      cache: '512 MiB em disco',
-      prefetch: '2 MiB automático',
-      ideal: 'Desktop 8 GB+ / PCSX2',
+        'Calibrado para a maioria dos PCs e notebooks gamers de 4 núcleos e 8 GB: agrupa 4 blocos contíguos por chamada HTTP/2, ativa mmap no rclone e mantém loadings curtos sem competir com o jogo.',
+      barPct: 52,
+      span: '4 MiB / chamada (-75% API)',
+      workers: '8 blocos em paralelo',
+      cache: '160 MiB RAM + 16 GiB VFS',
+      prefetch: '3 → 10 MiB + mmap ativo',
     },
-    performance: {
-      name: 'Perfil Performance',
-      ram: 'Teto até 250 MiB',
+    high_gamer: {
+      name: 'Perfil High Gamer (6 núcleos / 16 GB)',
+      ram: 'L1 RAM: 384 MiB',
       summary:
-        'Maximiza paralelismo de rede e tamanho de janela de cache para equipes com milhares de arquivos e transferências em LAN Gigabit.',
-      barPct: 94,
-      workers: '6 paralelos',
-      cache: '2 GiB em disco',
-      prefetch: '4 MiB agressivo',
-      ideal: 'Workstations / LAN Gigabit',
+        'Ideal para desktops e notebooks de 6 núcleos e 16 GB: mantém bibliotecas inteiras de assets quentes em RAM com 16 blocos paralelos por Range e pré-aquecimento agressivo de boot.',
+      barPct: 78,
+      span: '4 MiB / chamada (-75% API)',
+      workers: '16 blocos em paralelo',
+      cache: '384 MiB RAM + 32 GiB VFS',
+      prefetch: '4 → 16 MiB + mmap ativo',
+    },
+    enthusiast: {
+      name: 'Perfil Workstation (8+ núcleos / 24 GB+)',
+      ram: 'L1 RAM: 640 MiB',
+      summary:
+        'Máxima taxa de transferência em fibra óptica e LAN Gigabit: coalescência de 8 MiB por requisição HTTP/2 (-87% chamadas) e 24 blocos paralelos com leitura quase instantânea.',
+      barPct: 96,
+      span: '8 MiB / chamada (-87% API)',
+      workers: '24 blocos em paralelo',
+      cache: '640 MiB RAM + 64 GiB VFS',
+      prefetch: '6 → 24 MiB + mmap ativo',
     },
   };
 
@@ -750,10 +820,10 @@ function initMemoryProfiles() {
     if (ramEl) ramEl.textContent = p.ram;
     if (summaryEl) summaryEl.textContent = p.summary;
     if (barEl) barEl.style.width = `${p.barPct}%`;
+    if (spanEl) spanEl.textContent = p.span;
     if (workersEl) workersEl.textContent = p.workers;
     if (cacheEl) cacheEl.textContent = p.cache;
     if (prefetchEl) prefetchEl.textContent = p.prefetch;
-    if (idealEl) idealEl.textContent = p.ideal;
   };
 
   buttons.forEach((btn) => {
@@ -763,10 +833,10 @@ function initMemoryProfiles() {
     });
   });
 
-  applyProfile('balanced');
+  applyProfile('mid_gamer');
 }
 
-/* Interactive Drive Master Luiz Toggle */
+/* Interactive Drive Master Luiz Toggle (Light-Ground High Contrast Palette) */
 function initMasterDiagram() {
   const luizNode = document.getElementById('svg-node-luiz');
   if (!luizNode) return;
@@ -785,42 +855,42 @@ function initMasterDiagram() {
 
     if (luizAllowed) {
       if (rect) {
-        rect.setAttribute('stroke', '#10b981');
+        rect.setAttribute('fill', '#e6f6f0');
+        rect.setAttribute('stroke', '#047857');
         rect.removeAttribute('stroke-dasharray');
       }
-      if (avatar) avatar.setAttribute('fill', '#059669');
-      if (title) title.textContent = 'Luiz (Aceito, clique para pausar)';
+      if (avatar) avatar.setAttribute('fill', '#047857');
+      if (title) title.textContent = 'Luiz (Aceito — clique)';
       if (sub) {
         sub.textContent = 'Recebendo arquivos dele também';
-        sub.setAttribute('fill', '#34d399');
+        sub.setAttribute('fill', '#047857');
       }
       if (arrow) {
-        arrow.setAttribute('stroke', '#34d399');
+        arrow.setAttribute('stroke', '#047857');
         arrow.removeAttribute('stroke-dasharray');
         arrow.setAttribute('marker-end', 'url(#g-green)');
-        arrow.classList.add('svg-flow-line');
       }
       if (sum2) sum2.textContent = 'de João, Ana e Luiz, mantendo';
-      showToast('Luiz liberado no exemplo: os arquivos dele passam a descer na pasta local.');
+      showToast('Luiz liberado no exemplo: os arquivos dele passam a sincronizar neste PC.');
     } else {
       if (rect) {
-        rect.setAttribute('stroke', '#ef4444');
-        rect.setAttribute('stroke-dasharray', '4 3');
+        rect.setAttribute('fill', '#fdecec');
+        rect.setAttribute('stroke', '#b91c1c');
+        rect.setAttribute('stroke-dasharray', '5 3');
       }
       if (avatar) avatar.setAttribute('fill', '#b91c1c');
-      if (title) title.textContent = 'Luiz (Pausado, clique aqui)';
+      if (title) title.textContent = 'Luiz (Pausado — clique)';
       if (sub) {
-        sub.textContent = 'Arquivos dele não descem no PC';
-        sub.setAttribute('fill', '#fca5a5');
+        sub.textContent = 'Isolado apenas na nuvem';
+        sub.setAttribute('fill', '#b91c1c');
       }
       if (arrow) {
-        arrow.setAttribute('stroke', '#f87171');
-        arrow.setAttribute('stroke-dasharray', '4 3');
+        arrow.setAttribute('stroke', '#b91c1c');
+        arrow.setAttribute('stroke-dasharray', '5 3');
         arrow.setAttribute('marker-end', 'url(#g-red)');
-        arrow.classList.remove('svg-flow-line');
       }
       if (sum2) sum2.textContent = 'de João e Ana, mantendo';
-      showToast('Luiz pausado no exemplo: os arquivos dele ficam isolados apenas no Drive.');
+      showToast('Luiz pausado no exemplo: os arquivos dele continuam intactos apenas no Drive.');
     }
   };
 
@@ -831,9 +901,13 @@ function initMasterDiagram() {
       toggleLuiz();
     }
   });
+  const toggleBtn = document.getElementById('master-toggle-luiz-btn');
+  if (toggleBtn) {
+    toggleBtn.addEventListener('click', toggleLuiz);
+  }
 }
 
-/* Interactive Catalog of 42 Real DriveSync Features */
+/* Interactive Catalog of 45 Real DriveSync Features */
 const FEATURE_CATEGORIES = {
   sync: 'Sincronização & Master',
   streaming: 'Streaming & Jogos',
@@ -894,7 +968,25 @@ const FEATURES_CATALOG = [
     meta: 'Aba Pastas e Atividade',
   },
 
-  // Streaming & Jogos (9)
+  // Streaming & Jogos (12)
+  {
+    cat: 'streaming',
+    title: 'Span Coalescing HTTP/2 (2 a 8 MiB por chamada)',
+    desc: 'Agrupa blocos contíguos em uma única requisição à nuvem, cortando 50% a 87% das chamadas durante telas de loading.',
+    meta: 'Arquitetura v3.1',
+  },
+  {
+    cat: 'streaming',
+    title: 'Transporte HTTP/2 dedicado e QoS Game-First',
+    desc: 'Isola as conexões TCP/HTTP/2 de leitura dos jogos e pausa uploads de fundo durante rajadas de loading.',
+    meta: 'Zero Head-of-Line Blocking',
+  },
+  {
+    cat: 'streaming',
+    title: 'Access-Pattern Learning (ordem real de boot)',
+    desc: 'Registra nos primeiros 120s quais arquivos cada jogo abre e pré-aquece essa sequência exata na próxima sessão.',
+    meta: 'Merge automático de traces',
+  },
   {
     cat: 'streaming',
     title: 'Servidor HTTP Byte-Range (206 Partial Content)',
@@ -903,27 +995,27 @@ const FEATURES_CATALOG = [
   },
   {
     cat: 'streaming',
-    title: 'Header Prefetch de 2 MiB para ISOs e vídeos',
-    desc: 'Pré-carrega instantaneamente o cabeçalho ISO-9660/UDF e índices MKV/MP4 para abertura sem travamentos.',
-    meta: 'PCSX2, OPL, MPV e VLC',
+    title: 'Cache L1 RAM Zero-Allocation desacoplado do disco',
+    desc: 'Atende blocos quentes direto da memória a 178+ MiB/s sem escrita duplicada em SSD (PutRAMOnly).',
+    meta: '24 a 640 MiB auto-ajustados',
   },
   {
     cat: 'streaming',
-    title: 'Cache LRU em disco com limite configurável',
-    desc: 'Mantém blocos quentes em leitura sub-milissegundo e descarta blocos antigos automaticamente.',
-    meta: '128 MiB a 2 GiB',
+    title: 'Header + Footer Pre-Warm para ISOs e vídeos',
+    desc: 'Pré-carrega instantaneamente o cabeçalho ISO-9660/UDF e índices MKV/MP4 para abertura sem travamentos.',
+    meta: 'PCSX2, RPCS3, MPV e VLC',
+  },
+  {
+    cat: 'streaming',
+    title: 'Suporte nativo a jogos de PC (Wine/nativo) e pastas JB de PS3',
+    desc: 'Monta overlay gravável leve apenas para saves e .ini enquanto executa pastas completas de PC e PS3 (EBOOT.BIN) direto da nuvem.',
+    meta: 'PC Windows, Wine, PS2 e PS3',
   },
   {
     cat: 'streaming',
     title: 'Servidor WebDAV local para montar como unidade',
-    desc: 'Monte pastas da nuvem como unidade Z: no Windows, GVFS/gio no Linux ou volume no Finder do macOS.',
+    desc: 'Monte pastas da nuvem como unidade Z: no Windows, FUSE/GVFS no Linux ou volume no Finder do macOS.',
     meta: 'Windows, Linux e macOS',
-  },
-  {
-    cat: 'streaming',
-    title: 'Streaming direto de jogos de PS2 e ROMs',
-    desc: 'Rode ISOs de 4 GB direto no PCSX2 ou OPL mantendo mais de 95% do disco local livre.',
-    meta: 'Byte-Range e WebDAV',
   },
   {
     cat: 'streaming',
@@ -934,19 +1026,19 @@ const FEATURES_CATALOG = [
   {
     cat: 'streaming',
     title: 'Modo Gamer Live com saves isolados por jogador',
-    desc: 'Perfis individuais em Jogos/Saves/<Jogador>/ com snapshots automáticos para vários amigos jogarem nos mesmos PCs sem sobrescrever progresso.',
+    desc: 'Perfis individuais em Jogos/Saves/<Jogador>/ com snapshots automáticos para vários amigos jogarem nos mesmos PCs.',
     meta: 'Perfis isolados + snapshots',
   },
   {
     cat: 'streaming',
     title: 'Modo Biblioteca Grande (até 32 GiB por arquivo)',
-    desc: 'Libera opcionalmente arquivos de até 32 GiB por pasta com upload resumível em chunks de 4 MiB, mantendo a trava padrão de 4 GiB nas demais pastas.',
+    desc: 'Libera opcionalmente arquivos de até 32 GiB por pasta com upload resumível em chunks de 4 MiB.',
     meta: 'Upload resumível em 4 MiB',
   },
   {
     cat: 'streaming',
     title: 'Catálogo de jogos gratuitos/open-source e emuladores oficiais',
-    desc: 'Curadoria integrada de jogos 100% gratuitos/livres e emuladores portáteis oficiais prontos para uso local ou via streaming WebDAV.',
+    desc: 'Curadoria integrada de jogos livres e emuladores portáteis oficiais prontos para uso local ou via streaming WebDAV.',
     meta: '100% livre e portátil',
   },
 
@@ -1079,9 +1171,9 @@ const FEATURES_CATALOG = [
   },
   {
     cat: 'performance',
-    title: 'Três perfis de memória e liberação ativa de heap',
-    desc: 'Alterne entre Ultra-Leve, Equilibrado e Performance com FreeOSMemory após ciclos pesados.',
-    meta: 'Tetos 250, 150 e 50 MiB',
+    title: 'Perfis auto-adaptativos por CPU e RAM física',
+    desc: 'Detecta 2 a 8+ núcleos e 4 a 32 GB de RAM em Windows, Linux e macOS, ajustando GC, cache L1 e paralelismo sozinho.',
+    meta: 'Ultra-Low a Workstation',
   },
   {
     cat: 'performance',
@@ -1097,14 +1189,14 @@ const FEATURES_CATALOG = [
   },
   {
     cat: 'performance',
-    title: 'Ponte Waybar, systemd --user e Android SAF',
-    desc: 'Atualiza status para barras Linux/Waybar, roda como serviço systemd e usa SAF nativo no Android.',
+    title: 'Ponte Waybar, systemd --user, GameMode e Android SAF',
+    desc: 'Atualiza barras Linux/Waybar, aciona gamemoderun e cache de shaders no Linux e usa SAF nativo no Android.',
     meta: 'Integração nativa de SO',
   },
   {
     cat: 'performance',
     title: 'Edição Portátil Windows e Kit Pendrive Plug & Play',
-    desc: 'Roda no Windows sem instalador nem permissão de administrador e gera kits USB com scripts para Windows, Linux e macOS copiando a biblioteca offline.',
+    desc: 'Roda no Windows sem instalador nem permissão de administrador e gera kits USB com scripts para Windows, Linux e macOS.',
     meta: 'Sem admin / sem root / sem sudo',
   },
 ];
@@ -1113,14 +1205,18 @@ function initFeatureCatalog() {
   const listEl = document.getElementById('feature-catalog-list');
   const countEl = document.getElementById('feature-count');
   const emptyEl = document.getElementById('feature-empty');
+  const expandWrap = document.getElementById('feature-expand-wrap');
+  const expandBtn = document.getElementById('feature-expand-btn');
   const searchInput = document.getElementById('feature-search');
   const clearBtn = document.getElementById('feature-clear-btn');
   const pills = Array.from(document.querySelectorAll('[data-feature-cat]'));
 
   if (!listEl) return;
 
+  const INITIAL_VISIBLE = 12;
   let activeCat = 'all';
   let query = '';
+  let expandedAll = false;
 
   const normalize = (str) =>
     String(str || '')
@@ -1140,9 +1236,12 @@ function initFeatureCatalog() {
       return haystack.includes(q);
     });
 
+    const shouldClamp = activeCat === 'all' && !q && !expandedAll && filtered.length > INITIAL_VISIBLE;
+    const visibleItems = shouldClamp ? filtered.slice(0, INITIAL_VISIBLE) : filtered;
+
     listEl.innerHTML = '';
 
-    for (const item of filtered) {
+    for (const item of visibleItems) {
       const card = document.createElement('article');
       card.className = 'catalog-item';
 
@@ -1173,13 +1272,32 @@ function initFeatureCatalog() {
 
     const total = FEATURES_CATALOG.length;
     if (countEl) {
-      countEl.textContent = `Mostrando ${filtered.length} de ${total} funcionalidades`;
+      countEl.textContent = shouldClamp
+        ? `Mostrando ${visibleItems.length} destaques de ${total} funcionalidades`
+        : `Mostrando ${filtered.length} de ${total} funcionalidades`;
+    }
+
+    if (expandWrap && expandBtn) {
+      const showExpandControl = activeCat === 'all' && !q && filtered.length > INITIAL_VISIBLE;
+      expandWrap.style.display = showExpandControl ? 'flex' : 'none';
+      if (showExpandControl) {
+        expandBtn.textContent = expandedAll
+          ? 'Recolher para os 12 destaques'
+          : `Mostrar todas as ${total} funcionalidades (+${total - INITIAL_VISIBLE})`;
+      }
     }
 
     const isEmpty = filtered.length === 0;
     listEl.style.display = isEmpty ? 'none' : '';
     if (emptyEl) emptyEl.classList.toggle('is-visible', isEmpty);
   };
+
+  if (expandBtn) {
+    expandBtn.addEventListener('click', () => {
+      expandedAll = !expandedAll;
+      render();
+    });
+  }
 
   pills.forEach((pill) => {
     pill.addEventListener('click', () => {
@@ -1245,16 +1363,12 @@ function applyDetectedOS(os, resolvedAssets = {}) {
     heroBtn.setAttribute('href', url);
     heroBtn.setAttribute('download', filename);
   }
-  if (heroLabel) {
-    heroLabel.textContent = cfg.heroLabel;
-  }
+  if (heroLabel) heroLabel.textContent = cfg.heroLabel;
   if (navBtn) {
     navBtn.setAttribute('href', url);
     navBtn.setAttribute('download', filename);
   }
-  if (hint) {
-    hint.textContent = `${cfg.hint} — ${tag}`;
-  }
+  if (hint) hint.textContent = `${cfg.hint} (${tag})`;
 
   if (bannerTitle && cfg.bannerTitle) bannerTitle.textContent = cfg.bannerTitle;
   if (bannerDesc && cfg.bannerDesc) bannerDesc.textContent = cfg.bannerDesc;
@@ -1262,9 +1376,7 @@ function applyDetectedOS(os, resolvedAssets = {}) {
     bannerBtn.setAttribute('href', url);
     bannerBtn.setAttribute('download', filename);
   }
-  if (bannerLabel) {
-    bannerLabel.textContent = cfg.heroLabel;
-  }
+  if (bannerLabel) bannerLabel.textContent = cfg.heroLabel;
 
   document.querySelectorAll('[data-platform-card]').forEach((card) => {
     card.classList.toggle('is-recommended', card.getAttribute('data-platform-card') === cfg.cardKey);
@@ -1289,7 +1401,7 @@ function bindDownloadAndCopyInteractions() {
       if (!text) return;
       try {
         await navigator.clipboard.writeText(text);
-        showToast('Link copiado para a área de transferência.');
+        showToast('Copiado para a área de transferência.');
       } catch {
         showToast('Não foi possível acessar a área de transferência.');
       }
@@ -1364,7 +1476,7 @@ async function resolveLatestRelease() {
 
 /* Bootstrap */
 initMobileNav();
-initHeroWorkbench();
+initHeroArtifact();
 initStreamingLab(activeOS);
 initMemoryProfiles();
 initMasterDiagram();

@@ -5,42 +5,34 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Termos de Uso — DriveSync</title>
     <link rel="icon" type="image/svg+xml" href="assets/icon.svg" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@600;700&display=swap"
-      rel="stylesheet"
-    />
     <link rel="stylesheet" href="styles.css?v=0.8.0" />
   </head>
   <body>
-    <div class="backdrop-grid" aria-hidden="true"></div>
-    <div class="backdrop-glow" aria-hidden="true"></div>
-
     <header class="navbar">
       <div class="container navbar-inner">
         <a class="brand" href="index.html">
-          <img src="assets/icon.svg" alt="" width="28" height="28" style="border-radius: 7px" />
+          <img class="brand-mark" src="assets/icon.svg" alt="" width="26" height="26" />
           <span>DriveSync</span>
         </a>
-        <a class="btn btn-sm" href="index.html">Voltar</a>
+        <a class="btn btn-secondary btn-sm" href="index.html">Voltar ao início</a>
       </div>
     </header>
 
     <main class="container doc-wrap">
-      <div class="doc-box">
-        <h1>Termos de Uso — DriveSync</h1>
-        <p style="color: var(--ink-muted)"><strong>Última atualização:</strong> 17 de novembro de 2026</p>
+      <article class="doc-box">
+        <h1>Termos de Uso</h1>
+        <p><strong>Última atualização:</strong> 29 de novembro de 2026</p>
         <ol>
           <li>
             O <strong>DriveSync</strong> é fornecido como software de código aberto para auxiliar na
-            sincronização entre pastas locais e o Google Drive diretamente a partir do dispositivo
-            do usuário.
+            sincronização e streaming entre pastas locais, Google Drive e demais provedores
+            conectados diretamente a partir do dispositivo do usuário.
           </li>
           <li>
             O usuário é responsável pelos arquivos sincronizados, pelas permissões de
-            compartilhamento concedidas no Google Drive e pela verificação dos limites de envio
-            (máximo de 4 GiB por arquivo no upload).
+            compartilhamento concedidas na nuvem e pela configuração dos limites de envio (trava
+            padrão de 4 GiB por arquivo, expansível opcionalmente para até 32 GiB em pastas de
+            biblioteca).
           </li>
           <li>
             O software é fornecido "no estado em que se encontra" (<em>as is</em>), sem garantias
@@ -48,7 +40,16 @@
           </li>
           <li>Contato: <code>joaovitorsteffendonascimento@gmail.com</code>.</li>
         </ol>
-      </div>
+      </article>
     </main>
+
+    <footer class="site-footer">
+      <div class="container">
+        <div class="footer-bottom">
+          <span>DriveSync — Software livre executado localmente no seu dispositivo.</span>
+          <a href="privacy.html">Política de Privacidade</a>
+        </div>
+      </div>
+    </footer>
   </body>
 </html>
