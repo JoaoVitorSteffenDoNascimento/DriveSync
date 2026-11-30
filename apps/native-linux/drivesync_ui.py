@@ -35,6 +35,7 @@ from graph_canvas import BRANCH_SWATCHES, BranchGraphCanvas  # noqa: E402
 from icons import make_brand_logo, make_icon, make_icon_button  # noqa: E402
 from panels_extended import (  # noqa: E402
     open_command_palette,
+    render_emulators_panel,
     render_external_services_section,
     render_games_panel,
     render_stream_panel,
@@ -522,13 +523,17 @@ def _status_badge(folder: dict[str, Any], rt: dict[str, Any] | None) -> Gtk.Labe
 
 class DriveSyncWindow(Gtk.ApplicationWindow):
     def __init__(self, app: Gtk.Application, client: DaemonClient, css_provider: Gtk.CssProvider, dark: bool) -> None:
-        super().__init__(application=app, title="DriveSync")
+        self._edition = os.environ.get("DRIVESYNC_EDITION", "").strip().lower()
+        self._is_ifcloud = self._edition == "ifcloud"
+        self._app_name = os.environ.get("DRIVESYNC_APP_NAME", "").strip() or ("IFCloud" if self._is_ifcloud else "DriveSync")
+        win_title = f"{self._app_name} — Jogos" if self._is_ifcloud else self._app_name
+        super().__init__(application=app, title=win_title)
         self.client = client
         self._css_provider = css_provider
         self._dark = dark
         self.app_version = read_daemon_version(APP_VERSION)
         self.snapshot: dict[str, Any] = {}
-        self.current_tab = "folders"
+        self.current_tab = "games" if self._is_ifcloud else "folders"
         self.activity_filter = "all"
         self.graph_folder_id: str | None = None
         self.graph_data: dict[str, Any] | None = None
@@ -540,14 +545,22 @@ class DriveSyncWindow(Gtk.ApplicationWindow):
         self._stream_category = "game_iso"
         self._stream_folder_filter = ""
         self._stream_emulators_cache: list[dict[str, Any]] = []
+        self._hardware_profile_cache: dict[str, Any] | None = None
+        self._rendered_tabs: set[str] = set()
         self._pending_search_query = ""
 
         self.set_default_size(1100, 720)
         self.set_size_request(860, 580)
-        for ic in (
+        icon_candidates = []
+        env_icon = os.environ.get("DRIVESYNC_ICON", "").strip()
+        if env_icon:
+            icon_candidates.append(Path(env_icon))
+        icon_candidates.extend([
+            SCRIPT_DIR.parent / "build/icon.png",
             Path.home() / ".local/share/drivesync/app/build/icon.png",
             SCRIPT_DIR.parent / "desktop/build/icon.png",
-        ):
+        ])
+        for ic in icon_candidates:
             if ic.is_file():
                 try:
                     self.set_icon_from_file(str(ic))
@@ -697,9 +710,10 @@ class DriveSyncWindow(Gtk.ApplicationWindow):
         brand.pack_start(make_brand_logo(34, "#2563eb"), False, False, 0)
         btxt = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
         btxt.set_valign(Gtk.Align.CENTER)
-        t_lbl = Gtk.Label(label="DriveSync", xalign=0)
+        t_lbl = Gtk.Label(label=self._app_name, xalign=0)
         t_lbl.get_style_context().add_class("brand-title")
-        s_lbl = Gtk.Label(label=f"Simples e seguro • v{self.app_version}", xalign=0)
+        sub_txt = f"Jogos Plug & Play • v{self.app_version}" if self._is_ifcloud else f"Simples e seguro • v{self.app_version}"
+        s_lbl = Gtk.Label(label=sub_txt, xalign=0)
         s_lbl.get_style_context().add_class("brand-sub")
         btxt.pack_start(t_lbl, False, False, 0)
         btxt.pack_start(s_lbl, False, False, 0)
@@ -712,17 +726,24 @@ class DriveSyncWindow(Gtk.ApplicationWindow):
         self.nav_activity_badge.get_style_context().add_class("nav-badge")
         self.nav_activity_badge.set_no_show_all(True)
 
-        nav_items = [
-            ("folders", "Pastas", "folder-sync"),
-            ("graph", "Grafo & Branches", "git-branch"),
-            ("games", "Jogos", "gamepad"),
-            ("stream", "Streaming", "radio"),
-            ("tools", "Ferramentas", "wrench"),
-            ("services", "Serviços", "layers"),
-            ("devices", "Meus Dispositivos", "users"),
-            ("activity", "Atividade", "activity"),
-            ("settings", "Configurações", "settings"),
-        ]
+        if self._is_ifcloud:
+            nav_items = [
+                ("games", "Jogos", "gamepad"),
+                ("emulators", "Emuladores", "cpu"),
+                ("settings", "Configurações", "settings"),
+            ]
+        else:
+            nav_items = [
+                ("folders", "Pastas", "folder-sync"),
+                ("graph", "Grafo & Branches", "git-branch"),
+                ("games", "Jogos", "gamepad"),
+                ("stream", "Streaming", "radio"),
+                ("tools", "Ferramentas", "wrench"),
+                ("services", "Serviços", "layers"),
+                ("devices", "Meus Dispositivos", "users"),
+                ("activity", "Atividade", "activity"),
+                ("settings", "Configurações", "settings"),
+            ]
         for key, label, icon_name in nav_items:
             btn = Gtk.Button()
             btn.get_style_context().add_class("nav-btn")
@@ -763,18 +784,21 @@ class DriveSyncWindow(Gtk.ApplicationWindow):
         self.device_lbl.get_style_context().add_class("muted")
         topbar.pack_start(self.device_lbl, True, True, 0)
 
-        # Paleta de Comandos (Ctrl+K)
-        cmd_btn = Gtk.Button()
-        cmd_btn.set_tooltip_text("Abrir Paleta de Comandos (Ctrl+K)")
-        cmd_btn.get_style_context().add_class("btn")
-        cmd_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        self.cmd_icon_box = Gtk.Box()
-        self.cmd_icon_box.pack_start(make_icon("search", 14, self._icon_muted), False, False, 0)
-        cmd_row.pack_start(self.cmd_icon_box, False, False, 0)
-        cmd_row.pack_start(Gtk.Label(label="Comandos (Ctrl+K)"), False, False, 0)
-        cmd_btn.add(cmd_row)
-        cmd_btn.connect("clicked", lambda _b: open_command_palette(self))
-        topbar.pack_start(cmd_btn, False, False, 0)
+        # Paleta de Comandos (Ctrl+K) — oculta no modo leve IFCloud
+        if not self._is_ifcloud:
+            cmd_btn = Gtk.Button()
+            cmd_btn.set_tooltip_text("Abrir Paleta de Comandos (Ctrl+K)")
+            cmd_btn.get_style_context().add_class("btn")
+            cmd_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            self.cmd_icon_box = Gtk.Box()
+            self.cmd_icon_box.pack_start(make_icon("search", 14, self._icon_muted), False, False, 0)
+            cmd_row.pack_start(self.cmd_icon_box, False, False, 0)
+            cmd_row.pack_start(Gtk.Label(label="Comandos (Ctrl+K)"), False, False, 0)
+            cmd_btn.add(cmd_row)
+            cmd_btn.connect("clicked", lambda _b: open_command_palette(self))
+            topbar.pack_start(cmd_btn, False, False, 0)
+        else:
+            self.cmd_icon_box = Gtk.Box()
 
         # Toggle rápido de Modo Jogo
         self.game_mode_btn = Gtk.Button()
@@ -799,18 +823,23 @@ class DriveSyncWindow(Gtk.ApplicationWindow):
         theme_btn.connect("clicked", self._toggle_theme)
         topbar.pack_start(theme_btn, False, False, 0)
 
-        # Pílula de conta com dot verde/âmbar (.account-pill)
+        # Pílula de conta (no IFCloud, sem login Google Drive — apenas indicador de biblioteca pública ativa)
         self.account_btn = Gtk.Button()
         self.account_btn.get_style_context().add_class("account-pill")
         acc_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self.account_dot = Gtk.Box()
         self.account_dot.set_valign(Gtk.Align.CENTER)
-        self.account_dot.get_style_context().add_class("dot-warn")
-        self.account_lbl = Gtk.Label(label="Conectar Google Drive")
+        if self._is_ifcloud:
+            self.account_dot.get_style_context().add_class("dot-ok")
+            self.account_lbl = Gtk.Label(label="IFCloud • Sem Login")
+            self.account_btn.set_sensitive(False)
+        else:
+            self.account_dot.get_style_context().add_class("dot-warn")
+            self.account_lbl = Gtk.Label(label="Conectar Google Drive")
+            self.account_btn.connect("clicked", lambda _b: self._open_google_dialog())
         acc_row.pack_start(self.account_dot, False, False, 0)
         acc_row.pack_start(self.account_lbl, False, False, 0)
         self.account_btn.add(acc_row)
-        self.account_btn.connect("clicked", lambda _b: self._open_google_dialog())
         topbar.pack_start(self.account_btn, False, False, 0)
         main_col.pack_start(topbar, False, False, 0)
 
@@ -843,22 +872,28 @@ class DriveSyncWindow(Gtk.ApplicationWindow):
         self.update_banner.pack_start(upd_btn, False, False, 0)
         main_col.pack_start(self.update_banner, False, False, 0)
 
-        # Stack de páginas
+        # Stack de páginas (no IFCloud instancia apenas Jogos, Emuladores e Configurações para máxima leveza)
         self.stack = Gtk.Stack()
         self.stack.set_transition_type(Gtk.StackTransitionType.NONE)
         main_col.pack_start(self.stack, True, True, 0)
 
-        self.folders_box = self._wrap_scrolled("folders")
-        self._build_graph_page()
-        self.games_box = self._wrap_scrolled("games")
-        self.stream_box = self._wrap_scrolled("stream")
-        self.tools_box = self._wrap_scrolled("tools")
-        self.services_box = self._wrap_scrolled("services")
-        self.devices_box = self._wrap_scrolled("devices")
-        self.activity_box = self._wrap_scrolled("activity")
-        self.settings_box = self._wrap_scrolled("settings")
+        if self._is_ifcloud:
+            self.games_box = self._wrap_scrolled("games")
+            self.emulators_box = self._wrap_scrolled("emulators")
+            self.settings_box = self._wrap_scrolled("settings")
+        else:
+            self.folders_box = self._wrap_scrolled("folders")
+            self._build_graph_page()
+            self.games_box = self._wrap_scrolled("games")
+            self.emulators_box = self._wrap_scrolled("emulators")
+            self.stream_box = self._wrap_scrolled("stream")
+            self.tools_box = self._wrap_scrolled("tools")
+            self.services_box = self._wrap_scrolled("services")
+            self.devices_box = self._wrap_scrolled("devices")
+            self.activity_box = self._wrap_scrolled("activity")
+            self.settings_box = self._wrap_scrolled("settings")
 
-        self._switch_tab("folders")
+        self._switch_tab("games" if self._is_ifcloud else "folders")
 
     def _wrap_scrolled(self, name: str) -> Gtk.Box:
         sc = Gtk.ScrolledWindow()
@@ -948,7 +983,10 @@ class DriveSyncWindow(Gtk.ApplicationWindow):
         dot_ctx = self.account_dot.get_style_context()
         dot_ctx.remove_class("dot-ok")
         dot_ctx.remove_class("dot-warn")
-        if acc.get("connected"):
+        if self._is_ifcloud:
+            dot_ctx.add_class("dot-ok")
+            self.account_lbl.set_text("IFCloud • Sem Login")
+        elif acc.get("connected"):
             dot_ctx.add_class("dot-ok")
             self.account_lbl.set_text(str(acc.get("email") or "Google Drive conectado"))
         else:
@@ -958,43 +996,53 @@ class DriveSyncWindow(Gtk.ApplicationWindow):
         blocked_4gb = sum(
             1 for b in (self.snapshot.get("blockedFiles") or []) if b.get("reason") == "exceeds_4gb"
         )
-        if blocked_4gb > 0:
+        if blocked_4gb > 0 and not self._is_ifcloud:
             self.nav_activity_badge.set_text(str(blocked_4gb))
             self.nav_activity_badge.set_visible(True)
         else:
             self.nav_activity_badge.set_visible(False)
 
-        my_email = normalize_email(acc.get("email"))
-        devs = {
-            d.get("deviceId")
-            for d in (self.snapshot.get("devices") or [])
-            if (d.get("isCurrentDevice") or (my_email and normalize_email(d.get("accountEmail")) == my_email))
-        }
-        self.sidebar_limit_lbl.set_markup(
-            f"<b>Limite de upload:</b> {format_bytes(st.get('maxUploadBytes') or 4294967296)}"
-        )
-        self.sidebar_devs_lbl.set_text(f"Meus dispositivos: {len(devs)}")
+        if self._is_ifcloud:
+            self.sidebar_limit_lbl.set_markup("<b>Modo:</b> Jogos Plug &amp; Play")
+            self.sidebar_devs_lbl.set_text("Nuvem pública ativa")
+        else:
+            my_email = normalize_email(acc.get("email"))
+            devs = {
+                d.get("deviceId")
+                for d in (self.snapshot.get("devices") or [])
+                if (d.get("isCurrentDevice") or (my_email and normalize_email(d.get("accountEmail")) == my_email))
+            }
+            self.sidebar_limit_lbl.set_markup(
+                f"<b>Limite de upload:</b> {format_bytes(st.get('maxUploadBytes') or 4294967296)}"
+            )
+            self.sidebar_devs_lbl.set_text(f"Meus dispositivos: {len(devs)}")
         self._update_game_mode_button()
+        # Evita destruir e piscar Jogos, Emuladores e Configurações a cada evento snapshot_dirty em background
+        if self.current_tab in ("games", "emulators", "settings") and self.current_tab in self._rendered_tabs:
+            return
         self._render_current_tab()
 
     def _render_current_tab(self) -> None:
         if not self.snapshot:
             return
-        if self.current_tab == "folders":
+        self._rendered_tabs.add(self.current_tab)
+        if self.current_tab == "folders" and not self._is_ifcloud:
             self._render_folders()
-        elif self.current_tab == "graph":
+        elif self.current_tab == "graph" and not self._is_ifcloud:
             self._refresh_graph_tab()
         elif self.current_tab == "games":
             render_games_panel(self, self.games_box)
-        elif self.current_tab == "stream":
+        elif self.current_tab == "emulators":
+            render_emulators_panel(self, self.emulators_box)
+        elif self.current_tab == "stream" and not self._is_ifcloud:
             render_stream_panel(self, self.stream_box)
-        elif self.current_tab == "tools":
+        elif self.current_tab == "tools" and not self._is_ifcloud:
             render_tools_panel(self, self.tools_box)
-        elif self.current_tab == "services":
+        elif self.current_tab == "services" and not self._is_ifcloud:
             self._render_services()
-        elif self.current_tab == "devices":
+        elif self.current_tab == "devices" and not self._is_ifcloud:
             self._render_devices()
-        elif self.current_tab == "activity":
+        elif self.current_tab == "activity" and not self._is_ifcloud:
             self._render_activity()
         elif self.current_tab == "settings":
             self._render_settings()
@@ -1943,6 +1991,81 @@ class DriveSyncWindow(Gtk.ApplicationWindow):
     def _render_settings(self) -> None:
         _clear_box(self.settings_box)
         st = self.snapshot.get("settings") or {}
+
+        if self._is_ifcloud:
+            t = Gtk.Label(label="Configurações do IFCloud", xalign=0)
+            t.get_style_context().add_class("page-title")
+            sub = Gtk.Label(
+                label="Configurações leves focadas em desempenho, jogos e cache local (sem conta Google Drive).",
+                xalign=0,
+            )
+            sub.get_style_context().add_class("page-subtitle")
+            self.settings_box.pack_start(t, False, False, 0)
+            self.settings_box.pack_start(sub, False, False, 0)
+
+            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+            card.get_style_context().add_class("card")
+
+            name_entry = Gtk.Entry()
+            name_entry.set_text(str(st.get("deviceName") or ""))
+
+            mem_combo = Gtk.ComboBoxText()
+            mem_combo.append("ultra_light", "Ultra-leve (mínimo de RAM — recomendado)")
+            mem_combo.append("balanced", "Balanceado (equilíbrio RAM/velocidade)")
+            mem_combo.append("performance", "Desempenho (máxima velocidade de cache)")
+            mem_combo.set_active_id(str(st.get("memoryProfile") or "ultra_light"))
+
+            chk_game = Gtk.CheckButton(label="Modo Jogo (prioridade máxima para emuladores e jogos)")
+            chk_game.set_active(bool(st.get("gameMode", False)))
+
+            for lbl_txt, widget in [
+                ("Nome deste PC:", name_entry),
+                ("Perfil de Memória:", mem_combo),
+            ]:
+                card.pack_start(Gtk.Label(label=lbl_txt, xalign=0), False, False, 0)
+                card.pack_start(widget, False, False, 0)
+            card.pack_start(chk_game, False, False, 0)
+
+            games_dir = os.environ.get("IFCLOUD_GAMES_ROOT", "")
+            data_dir = os.environ.get("DRIVESYNC_DATA_DIR", "")
+            info_lbl = Gtk.Label(xalign=0)
+            info_lbl.set_markup(
+                f"<span size='small'><b>Pasta local de jogos:</b> {GLib.markup_escape_text(games_dir or 'Automática')}\n"
+                f"<b>Dados locais:</b> {GLib.markup_escape_text(data_dir or 'Automático')}</span>"
+            )
+            info_lbl.get_style_context().add_class("muted")
+            card.pack_start(info_lbl, False, False, 4)
+
+            btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            save_btn = make_icon_button("Salvar", "check", "#ffffff", 14, "btn-primary")
+            clear_btn = make_icon_button("Limpar cache de jogos", "trash", self._icon_text, 14, "btn")
+
+            def _save_ifcloud(_b: Any) -> None:
+                payload = {
+                    "deviceName": name_entry.get_text().strip() or "IFCloud PC",
+                    "memoryProfile": mem_combo.get_active_id() or "ultra_light",
+                    "gameMode": chk_game.get_active(),
+                }
+                self._run_bg(
+                    lambda: self.client.update_settings(payload),
+                    lambda _r: (self._show_notice("Configurações do IFCloud salvas."), self._refresh_async()),
+                )
+
+            def _clear_cache(_b: Any) -> None:
+                self._run_bg(
+                    self.client.clear_stream_cache,
+                    lambda _r: self._show_notice("Cache local de streaming limpo com sucesso."),
+                )
+
+            save_btn.connect("clicked", _save_ifcloud)
+            clear_btn.connect("clicked", _clear_cache)
+            btn_row.pack_start(save_btn, False, False, 0)
+            btn_row.pack_start(clear_btn, False, False, 0)
+            card.pack_start(btn_row, False, False, 4)
+
+            self.settings_box.pack_start(card, False, False, 0)
+            self.settings_box.show_all()
+            return
 
         t = Gtk.Label(label="Configurações", xalign=0)
         t.get_style_context().add_class("page-title")

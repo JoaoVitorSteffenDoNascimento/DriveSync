@@ -93,6 +93,13 @@ const PLATFORM_ASSETS = {
     filename: 'DriveSync-Linux-x64.pacman',
     match: (name) => /\.pacman$/i.test(name),
   },
+  'ifcloud-usb-kit': {
+    platform: 'usb',
+    cardKey: 'usb',
+    filename: 'IFCloud-USB-Kit.zip',
+    baseLabel: 'Multiplataforma (Linux, Windows e macOS) | Kit Pendrive Plug & Play',
+    match: (name) => /ifcloud.*usb.*kit.*\.zip$/i.test(name),
+  },
   'android-apk': {
     platform: 'android',
     cardKey: 'android',

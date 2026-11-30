@@ -181,10 +181,28 @@ jobs:
         with:
           path: dist-release
 
+      - name: Setup Go for IFCloud USB Kit
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+
+      - name: Build IFCloud Plug & Play USB Kit (.zip)
+        run: |
+          bash packaging/scripts/build-engine.sh all
+          mkdir -p /tmp/ifcloud-usb-stage
+          bash packaging/scripts/build-usb-kit.sh --no-build --edition ifcloud /tmp/ifcloud-usb-stage
+          (
+            cd /tmp/ifcloud-usb-stage
+            zip -r "$GITHUB_WORKSPACE/IFCloud-USB-Kit.zip" IFCloud-USB-Kit
+          )
+
       - name: Flatten release assets
         run: |
           mkdir -p upload-assets
           find dist-release -type f -exec cp -v {} upload-assets/ \;
+          if [ -f IFCloud-USB-Kit.zip ]; then
+            cp -v IFCloud-USB-Kit.zip upload-assets/IFCloud-USB-Kit.zip
+          fi
           (
             cd upload-assets
             sha256sum * > /tmp/SHA256SUMS.txt

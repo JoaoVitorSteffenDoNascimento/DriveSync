@@ -1,6 +1,7 @@
 package main
 
 import (
+	"compress/gzip"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -15,6 +16,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -125,6 +127,7 @@ func main() {
 
 	authMgr := drive.NewAuthManager(store, dataDir)
 	servicesMgr := services.NewManager(store, dataDir)
+	publicDriveCli := drive.NewPublicDriveClient()
 
 	// Cliente Google Drive compartilhado entre syncer e netstream:
 	// mantém pool HTTP/2 + TLS aquecido (0 ms de handshake extra por bloco/jogador).
@@ -154,7 +157,11 @@ func main() {
 	}
 
 	streamSrv, streamErr := netstream.NewServer(store, dataDir, func(ctx context.Context) (netstream.CloudRangeReader, error) {
-		return getSharedDriveClient(ctx)
+		if cli, err := getSharedDriveClient(ctx); err == nil && cli != nil {
+			return cli, nil
+		}
+		// Fallback sem login (IFCloud / pasta pública do Google Drive)
+		return publicDriveCli, nil
 	})
 	if streamErr != nil {
 		log.Printf("aviso: não foi possível inicializar servidor de streaming: %v", streamErr)
@@ -246,11 +253,145 @@ func main() {
 	apiSrv = api.NewServer(effectiveToken, store, authMgr, sy, fw, refreshDrive)
 	apiSrv.SetGitHubManager(ghpkg.NewManager(store, dataDir))
 	apiSrv.SetServicesManager(servicesMgr)
-	apiSrv.SetGamerManager(gamer.NewManager(store, dataDir))
+	gamerMgr := gamer.NewManager(store, dataDir)
+	apiSrv.SetGamerManager(gamerMgr)
 	if streamSrv != nil {
 		apiSrv.SetStreamServer(streamSrv)
 	}
 	apiSrv.SetDiagnosticsMeta(dbPath, startTime)
+
+	// Modo Plug & Play IFCloud: inicializa biblioteca de jogos local e indexa pasta pública do Drive sem exigir login OAuth.
+	if pubFolderID := strings.TrimSpace(os.Getenv("IFCLOUD_PUBLIC_FOLDER_ID")); pubFolderID != "" {
+		gamesRoot := strings.TrimSpace(os.Getenv("IFCLOUD_GAMES_ROOT"))
+		playerName := strings.TrimSpace(os.Getenv("IFCLOUD_PLAYER_NAME"))
+		if playerName == "" {
+			playerName = "Jogador"
+		}
+		ov, initErr := gamerMgr.InitGamerLibrary(config.GamerInitInput{
+			BasePath:         gamesRoot,
+			FolderName:       "IFCloud Jogos",
+			PlayerName:       playerName,
+			RegisterFolder:   true,
+			RemoteFolderID:   pubFolderID,
+			RemoteFolderName: "IFCloud Jogos",
+			Kind:             config.FolderKindMaster,
+			Direction:        config.DirectionReceiveOnly,
+			MaxFileBytes:     config.LargeLibraryMaxUploadBytes,
+		})
+		if initErr != nil {
+			log.Printf("aviso IFCloud: falha ao inicializar biblioteca local: %v", initErr)
+		} else {
+			if streamSrv != nil && !streamSrv.Status().Running {
+				streamPort := initialSettings.StreamPort
+				if streamPort <= 0 {
+					streamPort = netstream.DefaultStreamPort
+				}
+				if _, sErr := streamSrv.Start(streamPort, true, "", initialSettings.StreamCacheMaxMB); sErr != nil {
+					_, _ = streamSrv.Start(0, true, "", initialSettings.StreamCacheMaxMB)
+				}
+			}
+			folderID := ov.FolderID
+			go func() {
+				if folderID == "" {
+					return
+				}
+				knownSized := make(map[string]struct{})
+				// 1) Carrega catálogo pré-indexado (se presente no kit IFCloud) com todos os tamanhos reais em bytes
+				if catPath := strings.TrimSpace(os.Getenv("IFCLOUD_CATALOG_PATH")); catPath != "" {
+					if f, err := os.Open(catPath); err == nil {
+						var rdr *gzip.Reader
+						var dec *json.Decoder
+						if strings.HasSuffix(strings.ToLower(catPath), ".gz") {
+							if gr, gErr := gzip.NewReader(f); gErr == nil {
+								rdr = gr
+								dec = json.NewDecoder(gr)
+							}
+						} else {
+							dec = json.NewDecoder(f)
+						}
+						if dec != nil {
+							type catItem struct {
+								P  string `json:"p"`
+								ID string `json:"id"`
+								S  int64  `json:"s"`
+							}
+							var items []catItem
+							if dec.Decode(&items) == nil && len(items) > 0 {
+								loaded := 0
+								for _, it := range items {
+									if it.P == "" || it.ID == "" {
+										continue
+									}
+									if it.S > 0 {
+										knownSized[it.P] = struct{}{}
+									}
+									_ = store.UpsertSyncedFile(db.SyncedFileRecord{
+										FolderID:           folderID,
+										RelativePath:       it.P,
+										RemoteFileID:       it.ID,
+										LocalSize:          it.S,
+										Origin:             "remote",
+										IgnoredLocalDelete: true,
+									})
+									loaded++
+								}
+								log.Printf("IFCloud: catálogo local carregado (%d arquivos com tamanhos reais)", loaded)
+								apiSrv.Broadcast("snapshot_dirty", map[string]bool{"dirty": true})
+							}
+						}
+						if rdr != nil {
+							_ = rdr.Close()
+						}
+						_ = f.Close()
+					}
+				}
+
+				// 2) Complementa com indexação pública online para descobrir jogos novos (sem zerar tamanhos já conhecidos)
+				indexCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+				defer cancel()
+				var indexed int
+				var idxMu sync.Mutex
+				_, listErr := publicDriveCli.ListPublicFolderRecursive(indexCtx, pubFolderID, 12, func(e drive.PublicEntry) {
+					if e.IsFolder || e.RelativePath == "" || e.ID == "" {
+						return
+					}
+					idxMu.Lock()
+					_, hasSize := knownSized[e.RelativePath]
+					if !hasSize {
+						if upErr := store.UpsertSyncedFile(db.SyncedFileRecord{
+							FolderID:           folderID,
+							RelativePath:       e.RelativePath,
+							RemoteFileID:       e.ID,
+							Origin:             "remote",
+							IgnoredLocalDelete: true,
+						}); upErr != nil {
+							time.Sleep(25 * time.Millisecond)
+							_ = store.UpsertSyncedFile(db.SyncedFileRecord{
+								FolderID:           folderID,
+								RelativePath:       e.RelativePath,
+								RemoteFileID:       e.ID,
+								Origin:             "remote",
+								IgnoredLocalDelete: true,
+							})
+						}
+						indexed++
+					}
+					count := indexed
+					idxMu.Unlock()
+					if !hasSize && (count == 1 || count%50 == 0) {
+						apiSrv.Broadcast("snapshot_dirty", map[string]bool{"dirty": true})
+					}
+				})
+				if listErr != nil {
+					log.Printf("aviso IFCloud: falha parcial ao listar pasta pública %s: %v", pubFolderID, listErr)
+				}
+				if indexed > 0 {
+					log.Printf("IFCloud: %d novo(s) arquivo(s) públicos descobertos", indexed)
+					apiSrv.Broadcast("snapshot_dirty", map[string]bool{"dirty": true})
+				}
+			}()
+		}
+	}
 
 	// Loop periódico de sincronização (usa Delta Check leve via Changes API para checar rápido com baixo delay)
 	go func() {

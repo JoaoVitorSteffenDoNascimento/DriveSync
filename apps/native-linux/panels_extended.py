@@ -892,9 +892,19 @@ def _render_games_grid_subtab(win: Any, box: Gtk.Box) -> Callable[[], None]:
                 txt += "  •  " + " · ".join(extras)
             hw_lbl.set_text(txt)
 
+        cached_hw = getattr(win, "_hardware_profile_cache", None)
+        if isinstance(cached_hw, dict) and cached_hw:
+            _apply_hw(cached_hw)
+            return
+
+        def _cache_and_apply(snap: dict[str, Any]) -> None:
+            if isinstance(snap, dict) and snap:
+                win._hardware_profile_cache = snap
+            _apply_hw(snap)
+
         win._run_bg(
             lambda: win.client.get_hardware_profile(),
-            _apply_hw,
+            _cache_and_apply,
             lambda _err: hw_lbl.set_text("Hardware detectado automaticamente pelo motor local."),
         )
 
@@ -4214,3 +4224,163 @@ def open_command_palette(win: Any) -> None:
     dlg.run()
     if dlg.get_visible():
         dlg.destroy()
+
+
+def render_emulators_panel(win: Any, box: Gtk.Box) -> None:
+    """Aba dedicada e leve de Emuladores & BIOS para a edição IFCloud (Jogos Plug & Play)."""
+    import subprocess as _sp
+
+    _clear_box(box)
+
+    header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    t_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    t = Gtk.Label(label="Emuladores & BIOS", xalign=0)
+    t.get_style_context().add_class("page-title")
+    sub = Gtk.Label(
+        label="Emuladores portáteis pré-configurados no disco local, prontos para rodar jogos em 1 clique.",
+        xalign=0,
+    )
+    sub.get_style_context().add_class("page-subtitle")
+    sub.set_line_wrap(True)
+    t_col.pack_start(t, False, False, 0)
+    t_col.pack_start(sub, False, False, 0)
+    header.pack_start(t_col, True, True, 0)
+
+    refresh_btn = make_icon_button("Atualizar", "refresh-cw", win._icon_text, 14, "btn")
+    refresh_btn.set_valign(Gtk.Align.CENTER)
+    header.pack_start(refresh_btn, False, False, 0)
+    box.pack_start(header, False, False, 0)
+
+    # Card de status de BIOS / Firmwares configurados
+    fw_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    fw_card.get_style_context().add_class("card")
+    fw_title = Gtk.Label(xalign=0)
+    fw_title.set_markup("<b>Status de BIOS e Firmwares</b>")
+    fw_card.pack_start(fw_title, False, False, 0)
+
+    home = Path.home()
+    ps2_bios_dir = home / ".config" / "PCSX2" / "bios"
+    ps1_bios_dir = home / ".local" / "share" / "duckstation" / "bios"
+    ryu_keys = home / ".config" / "Ryujinx" / "system" / "prod.keys"
+    rpcs3_flash = home / ".config" / "rpcs3" / "dev_flash"
+
+    def _has_files(p: Path) -> bool:
+        return p.is_dir() and any(p.iterdir())
+
+    fw_checks = [
+        ("PS2 (PCSX2 BIOS)", _has_files(ps2_bios_dir)),
+        ("PS1 (DuckStation BIOS)", _has_files(ps1_bios_dir)),
+        ("Switch (Ryujinx Keys)", ryu_keys.is_file()),
+        ("PS3 (RPCS3 Firmware)", _has_files(rpcs3_flash)),
+    ]
+    fw_row = Gtk.FlowBox()
+    fw_row.set_selection_mode(Gtk.SelectionMode.NONE)
+    fw_row.set_max_children_per_line(4)
+    fw_row.set_column_spacing(8)
+    fw_row.set_row_spacing(6)
+    for label_txt, ok in fw_checks:
+        pill = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        pill.get_style_context().add_class("folder-path-pill")
+        pill.pack_start(Gtk.Label(label=label_txt, xalign=0), False, False, 0)
+        pill.pack_start(
+            _make_badge("Pronto" if ok else "Pendente", "badge-ok" if ok else "badge-muted"),
+            False,
+            False,
+            0,
+        )
+        fw_row.add(pill)
+    fw_card.pack_start(fw_row, False, False, 0)
+    box.pack_start(fw_card, False, False, 0)
+
+    # Lista de emuladores detectados pelo daemon
+    list_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    list_card.get_style_context().add_class("card")
+    l_hdr = Gtk.Label(xalign=0)
+    l_hdr.set_markup("<b>Emuladores Detectados</b>")
+    list_card.pack_start(l_hdr, False, False, 0)
+
+    emu_list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    emu_list.pack_start(Gtk.Label(label="Carregando emuladores...", xalign=0), False, False, 0)
+    list_card.pack_start(emu_list, False, False, 0)
+    box.pack_start(list_card, False, False, 0)
+
+    def _open_emu(emu_path: str, emu_name: str) -> None:
+        try:
+            _sp.Popen(
+                [emu_path],
+                stdin=_sp.DEVNULL,
+                stdout=_sp.DEVNULL,
+                stderr=_sp.DEVNULL,
+                start_new_session=True,
+            )
+            win._show_notice(f"Abrindo {emu_name}...")
+        except Exception as err:
+            win._show_notice(f"Não foi possível abrir {emu_name}: {err}", is_error=True)
+
+    def _populate(emus: list[dict[str, Any]]) -> None:
+        if emus:
+            win._stream_emulators_cache = emus
+        if not emu_list.get_parent():
+            return
+        _clear_box(emu_list)
+        filtered = [e for e in (emus or []) if str(e.get("category") or "emulator") == "emulator"]
+        if not filtered:
+            filtered = emus or []
+        installed_count = sum(1 for e in filtered if e.get("installed"))
+        l_hdr.set_markup(f"<b>Emuladores Detectados ({installed_count}/{len(filtered)} prontos)</b>")
+
+        for e in filtered:
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            row.get_style_context().add_class("list-row")
+            is_ok = bool(e.get("installed"))
+            row.pack_start(
+                make_icon("gamepad", 16, win._icon_primary if is_ok else win._icon_muted),
+                False,
+                False,
+                0,
+            )
+            col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            l1 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            nm = Gtk.Label(xalign=0)
+            nm.set_markup(f"<b>{GLib.markup_escape_text(str(e.get('name') or ''))}</b>")
+            l1.pack_start(nm, False, False, 0)
+            l1.pack_start(
+                _make_badge("Pronto" if is_ok else "Não instalado", "badge-ok" if is_ok else "badge-muted"),
+                False,
+                False,
+                0,
+            )
+            exts = " ".join(e.get("extensions") or [])
+            if exts:
+                el = Gtk.Label(label=exts, xalign=0)
+                el.get_style_context().add_class("muted")
+                l1.pack_start(el, False, False, 0)
+            col.pack_start(l1, False, False, 0)
+
+            epath = str(e.get("path") or "")
+            if epath:
+                pl = Gtk.Label(label=epath, xalign=0)
+                pl.get_style_context().add_class("muted")
+                pl.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+                col.pack_start(pl, False, False, 0)
+            row.pack_start(col, True, True, 0)
+
+            if is_ok and epath and Path(epath).exists():
+                b_open = make_icon_button("Abrir", "play", "#ffffff", 13, "btn-primary")
+                b_open.set_valign(Gtk.Align.CENTER)
+                b_open.connect("clicked", lambda _w, p=epath, n=str(e.get("name") or "Emulador"): _open_emu(p, n))
+                row.pack_start(b_open, False, False, 0)
+            emu_list.pack_start(row, False, False, 0)
+
+        emu_list.show_all()
+
+    def _reload(_w: Any = None) -> None:
+        win._run_bg(win.client.list_stream_emulators, _populate)
+
+    refresh_btn.connect("clicked", _reload)
+    cached_emus = getattr(win, "_stream_emulators_cache", None)
+    if cached_emus:
+        _populate(cached_emus)
+    else:
+        _reload()
+    box.show_all()
