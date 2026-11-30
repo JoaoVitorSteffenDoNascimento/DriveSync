@@ -72,12 +72,14 @@ func cleanupDaemonState(path string, expectedPID int) {
 }
 
 func main() {
-	// Limite suave de RAM padrão para manter o daemon ultra-leve em máquinas com pouca memória
+	// Auto-detecta CPU e RAM do computador (Linux, Windows, macOS) para ajustar GC e memória
+	// automaticamente de PCs de 4 GB (ultra_low) até desktops gamer de 8-16+ GB (mid_gamer / high_gamer).
+	autoHW := netstream.DetectHardwareProfile()
 	if os.Getenv("GOMEMLIMIT") == "" {
-		debug.SetMemoryLimit(48 << 20) // 48 MiB
+		debug.SetMemoryLimit(autoHW.GoMemLimitMB << 20)
 	}
 	if os.Getenv("GOGC") == "" {
-		debug.SetGCPercent(30)
+		debug.SetGCPercent(autoHW.GOGC)
 	}
 
 	portFlag := flag.Int("port", 47831, "Porta HTTP local (0 = aleatória)")
@@ -109,8 +111,16 @@ func main() {
 	defer store.Close()
 
 	initialSettings, _ := store.GetSettings()
-	if initialSettings.MemoryProfile != "" {
-		tools.ApplyMemoryProfile(initialSettings.MemoryProfile)
+	if initialSettings.MemoryProfile != "" && initialSettings.MemoryProfile != "auto" {
+		// Só sobrescreve o perfil auto-detectado se o usuário escolheu explicitamente um perfil
+		// e respeita sempre o limite físico seguro de RAM da máquina.
+		tuned := netstream.SelectHardwareProfile(autoHW.CPUCores, autoHW.TotalRAMMB, initialSettings.MemoryProfile)
+		if os.Getenv("GOMEMLIMIT") == "" {
+			debug.SetMemoryLimit(tuned.GoMemLimitMB << 20)
+		}
+		if os.Getenv("GOGC") == "" {
+			debug.SetGCPercent(tuned.GOGC)
+		}
 	}
 
 	authMgr := drive.NewAuthManager(store, dataDir)
@@ -154,6 +164,14 @@ func main() {
 		if initialSettings.StreamPort > 0 {
 			if _, startErr := streamSrv.Start(initialSettings.StreamPort, initialSettings.StreamBindLAN, initialSettings.StreamPin, initialSettings.StreamCacheMaxMB); startErr != nil {
 				log.Printf("aviso: falha ao auto-iniciar streaming na porta %d: %v", initialSettings.StreamPort, startErr)
+			} else {
+				// Pré-monta o disco virtual da nuvem em background ao subir o daemon
+				// para que clicar em "Jogar" tenha 0 ms de espera de montagem FUSE/WinFsp.
+				go func() {
+					mCtx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+					defer cancel()
+					_, _ = streamSrv.EnsureCloudMount(mCtx, "")
+				}()
 			}
 		}
 	}
@@ -174,6 +192,9 @@ func main() {
 			}
 		}
 	})
+	if streamSrv != nil {
+		sy.SetPriorityYieldCheck(streamSrv.IsGameStreamingBusy)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

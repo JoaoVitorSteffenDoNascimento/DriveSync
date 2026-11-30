@@ -613,6 +613,7 @@ func buildWindowsInstallBat(libName, shareCode, driveLink string) string {
 		`)`,
 		`if exist "%KIT_DIR%bin\drivesyncd.exe" copy /Y "%KIT_DIR%bin\drivesyncd.exe" "%BIN_DIR%\drivesyncd.exe" >nul`,
 		`if not exist "%BIN_DIR%\drivesyncd.exe" if exist "%KIT_DIR%bin\windows-amd64-drivesyncd.exe" copy /Y "%KIT_DIR%bin\windows-amd64-drivesyncd.exe" "%BIN_DIR%\drivesyncd.exe" >nul`,
+		`if exist "%KIT_DIR%bin\rclone.exe" copy /Y "%KIT_DIR%bin\rclone.exe" "%BIN_DIR%\rclone.exe" >nul`,
 		``,
 		`echo [2/5] Restaurando BIOS, chaves, firmware e capas dos jogos...`,
 		`if exist "%KIT_DIR%runtime-data\pcsx2\bios" robocopy "%KIT_DIR%runtime-data\pcsx2\bios" "%USERPROFILE%\Documents\PCSX2\bios" /E /XO /NFL /NDL /NJH /NJS >nul`,
@@ -631,9 +632,10 @@ func buildWindowsInstallBat(libName, shareCode, driveLink string) string {
 		``,
 		`echo [4/5] Criando lancador e atalho na Area de Trabalho (SEM ADMIN)...`,
 		`set "LAUNCHER=%APP_DIR%\Abrir-DriveSync.bat"`,
-		`(` ,
+		`(`,
 		`    echo @echo off`,
-		`    echo start "DriveSync Motor" /B "%BIN_DIR%\drivesyncd.exe" --port 47831`,
+		`    echo set "PATH=%BIN_DIR%;%APP_DIR%\emulators;%%PATH%%"`,
+		`    echo start "DriveSync Motor" /B "%BIN_DIR%\drivesyncd.exe" --port 47831 --auto-token`,
 		`    echo timeout /t 2 /nobreak ^>nul`,
 		`    echo if exist "%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe" (`,
 		`    echo     start "" "%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe" --app=http://127.0.0.1:47831`,
@@ -810,6 +812,7 @@ set -euo pipefail
 KIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_DIR="$HOME/Applications/DriveSync"
 BIN_DIR="$APP_DIR/bin"
+CFG_DIR="$HOME/Library/Application Support/DriveSync"
 DEST_JOGOS="$HOME/Jogos-DriveSync"
 
 echo "============================================================"
@@ -817,11 +820,12 @@ echo "  DriveSync Gamer Live - Instalador Portátil macOS (SEM SUDO)"
 echo "  Biblioteca: %s"
 echo "============================================================"
 
-mkdir -p "$BIN_DIR" "$DEST_JOGOS/Saves"
+mkdir -p "$BIN_DIR" "$CFG_DIR" "$DEST_JOGOS/Saves"
 
-echo "[1/3] Instalando DriveSync em $APP_DIR..."
+echo "[1/4] Instalando DriveSync em $APP_DIR..."
 if [ -f "$KIT_DIR/kit-manifest.json" ]; then
   cp -f "$KIT_DIR/kit-manifest.json" "$APP_DIR/kit-manifest.json"
+  cp -f "$KIT_DIR/kit-manifest.json" "$CFG_DIR/kit-manifest.json"
 fi
 
 ARCH="$(uname -m)"
@@ -838,7 +842,25 @@ if [ -n "$SRC_BIN" ]; then
   chmod +x "$BIN_DIR/drivesyncd"
 fi
 
-echo "[2/3] Copiando seed/Jogos preservando saves existentes..."
+echo "[2/4] Restaurando BIOS, chaves, firmware e capas dos jogos..."
+if [ -d "$KIT_DIR/runtime-data/pcsx2" ]; then
+  mkdir -p "$HOME/Library/Application Support/PCSX2"
+  cp -rn "$KIT_DIR/runtime-data/pcsx2/." "$HOME/Library/Application Support/PCSX2/" 2>/dev/null || true
+fi
+if [ -d "$KIT_DIR/runtime-data/duckstation/bios" ]; then
+  mkdir -p "$HOME/Library/Application Support/DuckStation/bios"
+  cp -rn "$KIT_DIR/runtime-data/duckstation/bios/." "$HOME/Library/Application Support/DuckStation/bios/" 2>/dev/null || true
+fi
+if [ -d "$KIT_DIR/runtime-data/ryujinx" ]; then
+  mkdir -p "$HOME/Library/Application Support/Ryujinx"
+  cp -rn "$KIT_DIR/runtime-data/ryujinx/." "$HOME/Library/Application Support/Ryujinx/" 2>/dev/null || true
+fi
+if [ -d "$KIT_DIR/runtime-data/game-covers" ]; then
+  mkdir -p "$HOME/.cache/drivesync/game-covers"
+  cp -rn "$KIT_DIR/runtime-data/game-covers/." "$HOME/.cache/drivesync/game-covers/" 2>/dev/null || true
+fi
+
+echo "[3/4] Copiando seed/Jogos preservando saves existentes..."
 if [ -d "$KIT_DIR/seed/Jogos" ]; then
   if command -v rsync >/dev/null 2>&1; then
     rsync -a --ignore-existing "$KIT_DIR/seed/Jogos/" "$DEST_JOGOS/"
@@ -847,9 +869,20 @@ if [ -d "$KIT_DIR/seed/Jogos" ]; then
   fi
 fi
 
-echo "[3/3] Iniciando DriveSync..."
+echo "[4/4] Criando lançador e iniciando DriveSync..."
+cat > "$APP_DIR/Abrir-DriveSync.command" <<'MACLAUNCHEOF'
+#!/usr/bin/env bash
+export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/Applications/DriveSync/bin:$PATH"
+nohup "$HOME/Applications/DriveSync/bin/drivesyncd" --port 47831 --auto-token >/dev/null 2>&1 &
+sleep 1
+open "http://127.0.0.1:47831" >/dev/null 2>&1 || true
+MACLAUNCHEOF
+chmod +x "$APP_DIR/Abrir-DriveSync.command"
+
 if [ -x "$BIN_DIR/drivesyncd" ]; then
-  nohup "$BIN_DIR/drivesyncd" >/dev/null 2>&1 &
+  nohup "$BIN_DIR/drivesyncd" --port 47831 --auto-token >/dev/null 2>&1 &
+  sleep 1
+  open "http://127.0.0.1:47831" >/dev/null 2>&1 || true
   echo "DriveSync iniciado em segundo plano (http://127.0.0.1:47831)."
 else
   echo "Aviso: binário macOS do drivesyncd não encontrado em $KIT_DIR/bin."

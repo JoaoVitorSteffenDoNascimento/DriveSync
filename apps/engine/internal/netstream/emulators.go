@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 
@@ -46,7 +47,7 @@ var knownEmulators = []emulatorSpec{
 	{
 		ID:         "duckstation",
 		Name:       "DuckStation (PlayStation 1)",
-		Binaries:   []string{"duckstation-qt", "duckstation", "DuckStation"},
+		Binaries:   []string{"duckstation-qt", "duckstation-qt-x64-ReleaseLTCG", "duckstation", "DuckStation"},
 		Category:   "emulator",
 		Extensions: []string{".chd", ".cue", ".bin", ".iso", ".pbp", ".ps-exe"},
 		Guide:      "Emulador open-source leve de PlayStation 1. Coloque arquivos em Biblioteca/PS1/ e abra em 1 clique.",
@@ -64,7 +65,7 @@ var knownEmulators = []emulatorSpec{
 	{
 		ID:         "ppsspp",
 		Name:       "PPSSPP (PlayStation Portable)",
-		Binaries:   []string{"PPSSPPSDL", "PPSSPPQt", "ppsspp"},
+		Binaries:   []string{"PPSSPPSDL", "PPSSPPQt", "PPSSPPWindows64", "PPSSPPWindows", "ppsspp"},
 		Category:   "emulator",
 		Extensions: []string{".cso", ".pbp", ".iso"},
 		Guide:      "Emulador open-source de PSP com suporte a streaming por blocos. Coloque arquivos em Biblioteca/PSP/.",
@@ -125,6 +126,15 @@ var knownEmulators = []emulatorSpec{
 		BuildArgs:  func(target string) []string { return []string{target} },
 	},
 	{
+		ID:         "native_pc",
+		Name:       "Windows Nativo (Jogos de PC)",
+		Binaries:   nil,
+		Category:   "emulator",
+		Extensions: []string{".exe"},
+		Guide:      "Executa jogos de PC Windows (.exe) nativamente no Windows direto da pasta local ou 100% na nuvem via disco virtual WebDAV/WinFsp.",
+		BuildArgs:  func(target string) []string { return nil },
+	},
+	{
 		ID:         "wine",
 		Name:       "Wine (Jogos de PC Windows)",
 		Binaries:   []string{"wine", "wine64"},
@@ -171,24 +181,107 @@ var knownEmulators = []emulatorSpec{
 	},
 }
 
-// findEmulatorBinary procura o executável no PATH e também em ~/.local/bin e ~/.local/share/drivesync/emulators.
+// findEmulatorBinary procura o executável no PATH e em diretórios portáteis/padrão de Linux, Windows e macOS.
 func findEmulatorBinary(binaries []string) (string, string) {
 	home, _ := os.UserHomeDir()
 	extraDirs := []string{}
-	if home != "" {
+	if exePath, err := os.Executable(); err == nil && exePath != "" {
+		exeDir := filepath.Dir(exePath)
 		extraDirs = append(extraDirs,
-			filepath.Join(home, ".local", "bin"),
-			filepath.Join(home, ".local", "share", "drivesync", "emulators"),
+			exeDir,
+			filepath.Join(exeDir, "emulators"),
+			filepath.Join(filepath.Dir(exeDir), "emulators"),
 		)
 	}
+	switch runtime.GOOS {
+	case "windows":
+		if lad := os.Getenv("LOCALAPPDATA"); lad != "" {
+			extraDirs = append(extraDirs,
+				filepath.Join(lad, "DriveSync", "bin"),
+				filepath.Join(lad, "DriveSync", "emulators"),
+			)
+		}
+		if pf := os.Getenv("ProgramFiles"); pf != "" {
+			extraDirs = append(extraDirs,
+				filepath.Join(pf, "VideoLAN", "VLC"),
+				filepath.Join(pf, "mpv"),
+				filepath.Join(pf, "RetroArch"),
+				filepath.Join(pf, "Dolphin"),
+				filepath.Join(pf, "PCSX2"),
+				filepath.Join(pf, "rclone"),
+			)
+		}
+		if pf86 := os.Getenv("ProgramFiles(x86)"); pf86 != "" {
+			extraDirs = append(extraDirs, filepath.Join(pf86, "VideoLAN", "VLC"))
+		}
+	case "darwin":
+		extraDirs = append(extraDirs, "/opt/homebrew/bin", "/usr/local/bin")
+		if home != "" {
+			extraDirs = append(extraDirs,
+				filepath.Join(home, "Applications", "DriveSync", "bin"),
+				filepath.Join(home, "Applications", "DriveSync", "emulators"),
+				filepath.Join(home, ".local", "bin"),
+			)
+		}
+	default:
+		if home != "" {
+			extraDirs = append(extraDirs,
+				filepath.Join(home, ".local", "bin"),
+				filepath.Join(home, ".local", "share", "drivesync", "emulators"),
+			)
+		}
+	}
+
+	// Expande subpastas de 1 nível dentro de diretórios "emulators" (ex.: emulators/pcsx2/pcsx2-qt.exe no Kit Pendrive)
+	expandedDirs := make([]string, 0, len(extraDirs)*2)
+	for _, d := range extraDirs {
+		expandedDirs = append(expandedDirs, d)
+		if strings.EqualFold(filepath.Base(d), "emulators") {
+			if subs, err := os.ReadDir(d); err == nil {
+				for _, se := range subs {
+					if se.IsDir() {
+						expandedDirs = append(expandedDirs, filepath.Join(d, se.Name()))
+					}
+				}
+			}
+		}
+	}
+
 	for _, bin := range binaries {
 		if p, err := exec.LookPath(bin); err == nil {
 			return bin, p
 		}
-		for _, dir := range extraDirs {
-			for _, candidateName := range []string{bin, bin + ".AppImage"} {
+		if runtime.GOOS == "windows" && !strings.HasSuffix(strings.ToLower(bin), ".exe") {
+			if p, err := exec.LookPath(bin + ".exe"); err == nil {
+				return bin + ".exe", p
+			}
+		}
+		candidates := []string{bin}
+		switch runtime.GOOS {
+		case "windows":
+			if !strings.HasSuffix(strings.ToLower(bin), ".exe") {
+				candidates = append(candidates, bin+".exe")
+			}
+		case "linux":
+			candidates = append(candidates, bin+".AppImage")
+		}
+		for _, dir := range expandedDirs {
+			for _, candidateName := range candidates {
 				cand := filepath.Join(dir, candidateName)
 				if st, err := os.Stat(cand); err == nil && !st.IsDir() && (runtime.GOOS == "windows" || st.Mode()&0o111 != 0) {
+					return bin, cand
+				}
+			}
+		}
+		// No macOS, também verifica bundles .app em /Applications e ~/Applications
+		if runtime.GOOS == "darwin" {
+			appRoots := []string{"/Applications"}
+			if home != "" {
+				appRoots = append(appRoots, filepath.Join(home, "Applications"))
+			}
+			for _, root := range appRoots {
+				cand := filepath.Join(root, bin+".app", "Contents", "MacOS", bin)
+				if st, err := os.Stat(cand); err == nil && !st.IsDir() && st.Mode()&0o111 != 0 {
 					return bin, cand
 				}
 			}
@@ -207,6 +300,23 @@ func DetectEmulators(baseURL, webdavURL string) []config.EmulatorInfo {
 	}
 	out := make([]config.EmulatorInfo, 0, len(knownEmulators))
 	for _, spec := range knownEmulators {
+		if spec.ID == "native_pc" {
+			if runtime.GOOS != "windows" {
+				continue
+			}
+			out = append(out, config.EmulatorInfo{
+				ID:            spec.ID,
+				Name:          spec.Name,
+				Binary:        "native",
+				Path:          "windows-native",
+				Installed:     true,
+				Category:      spec.Category,
+				Extensions:    spec.Extensions,
+				Guide:         spec.Guide,
+				SampleCommand: `start "" "<jogo>.exe"`,
+			})
+			continue
+		}
 		foundBin, foundPath := findEmulatorBinary(spec.Binaries)
 		displayBin := foundBin
 		if displayBin == "" && len(spec.Binaries) > 0 {
@@ -434,12 +544,12 @@ func SelectBestEmulatorForPath(relPath, ext string, emulators []config.EmulatorI
 	case "gba":
 		preferredOrder = append(preferredOrder, "mgba", "retroarch")
 	case "pc":
-		preferredOrder = append(preferredOrder, "wine")
+		preferredOrder = append(preferredOrder, "native_pc", "wine")
 	}
 
 	switch ext {
 	case ".exe":
-		preferredOrder = append(preferredOrder, "wine")
+		preferredOrder = append(preferredOrder, "native_pc", "wine")
 	case ".gba", ".gbc", ".gb":
 		preferredOrder = append(preferredOrder, "mgba", "retroarch")
 	case ".nds", ".dsi":
@@ -532,12 +642,29 @@ func LaunchEmulatorWithSaveDir(emulatorID, target, saveDir string) error {
 		return errors.New("este emulador precisa de um caminho de arquivo local ou montado via WebDAV/rclone (não URL HTTP direta)")
 	}
 
+	// Execução nativa de jogos .exe no Windows (sem Wine!)
+	if id == "native_pc" {
+		if runtime.GOOS != "windows" {
+			return errors.New("execução nativa .exe disponível apenas no Windows (use Wine no Linux/macOS)")
+		}
+		if isHTTP {
+			return errors.New("jogos de PC precisam de caminho local ou montado no disco virtual")
+		}
+		cmd := exec.Command(target)
+		cmd.Dir = filepath.Dir(target)
+		if err := cmd.Start(); err != nil {
+			return fmt.Errorf("falha ao iniciar %s: %w", filepath.Base(target), err)
+		}
+		go func() { _ = cmd.Wait() }()
+		return nil
+	}
+
 	_, binPath := findEmulatorBinary(spec.Binaries)
 	if binPath == "" {
 		return fmt.Errorf("%s não está instalado no sistema (binários verificados: %s)", spec.Name, strings.Join(spec.Binaries, ", "))
 	}
 
-	if err := checkEmulatorPrerequisites(id); err != nil {
+	if err := checkEmulatorPrerequisites(id, binPath); err != nil {
 		return err
 	}
 
@@ -556,13 +683,21 @@ func LaunchEmulatorWithSaveDir(emulatorID, target, saveDir string) error {
 			}
 		}
 	}
-	cmd := exec.Command(binPath, args...)
+	launchBin := binPath
+	launchArgs := args
+	if runtime.GOOS == "linux" && spec.Category == "emulator" {
+		if gmBin, gErr := exec.LookPath("gamemoderun"); gErr == nil && gmBin != "" {
+			launchArgs = append([]string{binPath}, args...)
+			launchBin = gmBin
+		}
+	}
+	cmd := exec.Command(launchBin, launchArgs...)
 	cmd.Env = emulatorLaunchEnv(binPath, os.Environ())
 	if id == "wine" && !isHTTP {
 		// Jogos de PC precisam do diretório de trabalho na pasta do .exe para localizar DLLs e assets (inclusive via FUSE 100% nuvem)
 		gameDir := filepath.Dir(target)
 		cmd.Dir = gameDir
-		cmd.Env = prepareWineEnv(binPath, gameDir, cmd.Env)
+		cmd.Env = prepareWineEnvForTarget(binPath, target, gameDir, cmd.Env)
 	}
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("falha ao iniciar %s: %w", spec.Name, err)
@@ -572,9 +707,47 @@ func LaunchEmulatorWithSaveDir(emulatorID, target, saveDir string) error {
 	return nil
 }
 
-// prepareWineEnv garante um WINEPREFIX dedicado e íntegro (com suporte 32-bit/WoW64 quando disponível)
-// e injeta overrides automáticos (n,b) para DLLs de wrappers/mods presentes na pasta do jogo (ex.: dinput8.dll).
+// isPE32Executable lê o cabeçalho PE de um executável Windows (.exe) e retorna true se for 32-bit (PE32, magic 0x010b)
+// e false se for 64-bit (PE32+, magic 0x020b) ou desconhecido.
+func isPE32Executable(exePath string) bool {
+	if exePath == "" {
+		return false
+	}
+	f, err := os.Open(exePath)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+
+	var dos [64]byte
+	if _, err := f.ReadAt(dos[:], 0); err != nil || dos[0] != 'M' || dos[1] != 'Z' {
+		return false
+	}
+	peOff := int64(uint32(dos[60]) | uint32(dos[61])<<8 | uint32(dos[62])<<16 | uint32(dos[63])<<24)
+	if peOff <= 0 || peOff > 4*1024*1024 {
+		return false
+	}
+	var hdr [26]byte
+	if _, err := f.ReadAt(hdr[:], peOff); err != nil {
+		return false
+	}
+	if hdr[0] != 'P' || hdr[1] != 'E' || hdr[2] != 0 || hdr[3] != 0 {
+		return false
+	}
+	// Optional Header começa em peOff + 4 (sig) + 20 (COFF header) = peOff + 24
+	magic := uint16(hdr[24]) | uint16(hdr[25])<<8
+	return magic == 0x010b // PE32 (32-bit); 0x020b = PE32+ (64-bit)
+}
+
+// prepareWineEnv mantém compatibilidade com testes existentes chamando prepareWineEnvForTarget.
 func prepareWineEnv(wineBin, gameDir string, baseEnv []string) []string {
+	return prepareWineEnvForTarget(wineBin, "", gameDir, baseEnv)
+}
+
+// prepareWineEnvForTarget garante um WINEPREFIX dedicado e íntegro (com suporte 32-bit/WoW64 quando disponível),
+// ajusta automaticamente o backend gráfico conforme a arquitetura do executável (PE32 32-bit vs PE32+ 64-bit)
+// e injeta overrides automáticos (n,b) para DLLs de wrappers/mods presentes na pasta do jogo (ex.: dinput8.dll).
+func prepareWineEnvForTarget(wineBin, targetExe, gameDir string, baseEnv []string) []string {
 	env := make([]string, len(baseEnv))
 	copy(env, baseEnv)
 
@@ -585,12 +758,81 @@ func prepareWineEnv(wineBin, gameDir string, baseEnv []string) []string {
 	prefix := getEnvValue(env, "WINEPREFIX")
 	if prefix == "" {
 		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			prefix = filepath.Join(home, ".local", "share", "drivesync", "wineprefix")
+			if runtime.GOOS == "darwin" {
+				prefix = filepath.Join(home, "Library", "Application Support", "DriveSync", "wineprefix")
+			} else {
+				prefix = filepath.Join(home, ".local", "share", "drivesync", "wineprefix")
+			}
 			env = setEnvValue(env, "WINEPREFIX", prefix)
 		}
 	}
 	if prefix != "" {
 		ensureHealthyWinePrefix(wineBin, prefix, env)
+	}
+
+	// Otimizações de desempenho e estabilidade no Wine:
+	// - WINEDEBUG=-all elimina milhares de logs fixme: por segundo (+10-20% CPU em Unity/D3D11).
+	// - FNA3D_FORCE_DRIVER=OpenGL evita crash 32-bit de espaço virtual Vulkan em jogos XNA/FNA (Celeste, etc.).
+	// - Para executáveis 32-bit (PE32): WINE_D3D_CONFIG=renderer=gl + mesa_glthread=true (evita OOM virtual 2 GB no Vulkan).
+	// - Para executáveis 64-bit (PE32+, ex.: Silksong, Hollow Knight, Dead Cells, jogos DX11 modernos):
+	//   mantém o backend padrão Vulkan/DX11 do WineD3D (máxima estabilidade e compatibilidade com Unity 6 / D3D11!).
+	if getEnvValue(env, "WINEDEBUG") == "" {
+		env = setEnvValue(env, "WINEDEBUG", "-all")
+	}
+	if getEnvValue(env, "FNA3D_FORCE_DRIVER") == "" {
+		env = setEnvValue(env, "FNA3D_FORCE_DRIVER", "OpenGL")
+	}
+	if runtime.GOOS == "linux" {
+		if getEnvValue(env, "WINEESYNC") == "" {
+			env = setEnvValue(env, "WINEESYNC", "1")
+		}
+		if getEnvValue(env, "WINEFSYNC") == "" {
+			env = setEnvValue(env, "WINEFSYNC", "1")
+		}
+		if getEnvValue(env, "STAGING_SHARED_MEMORY") == "" {
+			env = setEnvValue(env, "STAGING_SHARED_MEMORY", "1")
+		}
+		// Reduz input lag de VSync FIFO no Vulkan (evita fila de 33-50 ms sem rasgar frames)
+		if getEnvValue(env, "MESA_VK_WSI_PRESENT_MODE") == "" {
+			env = setEnvValue(env, "MESA_VK_WSI_PRESENT_MODE", "mailbox")
+		}
+		// Cache de shaders persistente de 2 GiB evita recompilação lenta em loadings e micro-stutters
+		if getEnvValue(env, "MESA_SHADER_CACHE_MAX_SIZE") == "" {
+			env = setEnvValue(env, "MESA_SHADER_CACHE_MAX_SIZE", "2G")
+		}
+		if getEnvValue(env, "MESA_SHADER_CACHE_DIR") == "" {
+			if home, hErr := os.UserHomeDir(); hErr == nil && home != "" {
+				shaderDir := filepath.Join(home, ".cache", "drivesync", "shaders")
+				if os.MkdirAll(shaderDir, 0o755) == nil {
+					env = setEnvValue(env, "MESA_SHADER_CACHE_DIR", shaderDir)
+				}
+			}
+		}
+		if getEnvValue(env, "DXVK_STATE_CACHE") == "" {
+			env = setEnvValue(env, "DXVK_STATE_CACHE", "1")
+		}
+		// Baixa latência de áudio/input no PipeWire e PulseAudio
+		if getEnvValue(env, "PIPEWIRE_LATENCY") == "" {
+			env = setEnvValue(env, "PIPEWIRE_LATENCY", "256/48000")
+		}
+		if getEnvValue(env, "PULSE_LATENCY_MSEC") == "" {
+			env = setEnvValue(env, "PULSE_LATENCY_MSEC", "30")
+		}
+		if getEnvValue(env, "SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS") == "" {
+			env = setEnvValue(env, "SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS", "0")
+		}
+	}
+	if targetExe != "" && isPE32Executable(targetExe) {
+		if getEnvValue(env, "WINE_D3D_CONFIG") == "" {
+			env = setEnvValue(env, "WINE_D3D_CONFIG", "renderer=gl")
+		}
+		// Em PCs de 8-16 GB RAM, libera até 4 GB virtuais para jogos 32-bit (Fallout 3/NV, Oblivion, Skyrim, GTA IV)
+		if getEnvValue(env, "WINE_LARGE_ADDRESS_AWARE") == "" {
+			env = setEnvValue(env, "WINE_LARGE_ADDRESS_AWARE", "1")
+		}
+		if runtime.GOOS == "linux" && getEnvValue(env, "mesa_glthread") == "" {
+			env = setEnvValue(env, "mesa_glthread", "true")
+		}
 	}
 
 	if overrides := detectLocalWineDLLOverrides(gameDir); overrides != "" {
@@ -662,7 +904,10 @@ func ensureHealthyWinePrefix(wineBin, prefix string, baseEnv []string) {
 	defer cancel()
 
 	var cmd *exec.Cmd
-	if wb, err := exec.LookPath("wineboot"); err == nil {
+	siblingBoot := filepath.Join(filepath.Dir(wineBin), "wineboot")
+	if st, err := os.Stat(siblingBoot); err == nil && !st.IsDir() {
+		cmd = exec.CommandContext(ctx, siblingBoot, "-u")
+	} else if wb, err := exec.LookPath("wineboot"); err == nil {
 		cmd = exec.CommandContext(ctx, wb, "-u")
 	} else {
 		cmd = exec.CommandContext(ctx, wineBin, "wineboot", "-u")
@@ -685,16 +930,19 @@ func detectLocalWineDLLOverrides(gameDir string) string {
 		return ""
 	}
 	knownWrappers := map[string]string{
-		"dinput8.dll":   "dinput8",
-		"d3d8.dll":      "d3d8",
-		"d3d9.dll":      "d3d9",
-		"ddraw.dll":     "ddraw",
-		"dsound.dll":    "dsound",
-		"dxgi.dll":      "dxgi",
-		"version.dll":   "version",
-		"winmm.dll":     "winmm",
-		"xinput1_3.dll": "xinput1_3",
-		"xinput1_4.dll": "xinput1_4",
+		"dinput.dll":     "dinput",
+		"dinput8.dll":    "dinput8",
+		"d3d8.dll":       "d3d8",
+		"d3d9.dll":       "d3d9",
+		"ddraw.dll":      "ddraw",
+		"dsound.dll":     "dsound",
+		"dxgi.dll":       "dxgi",
+		"version.dll":    "version",
+		"winhttp.dll":    "winhttp",
+		"winmm.dll":      "winmm",
+		"xinput1_3.dll":  "xinput1_3",
+		"xinput1_4.dll":  "xinput1_4",
+		"xinput9_1_0.dll": "xinput9_1_0",
 	}
 	found := []string{}
 	for _, ent := range entries {
@@ -708,66 +956,152 @@ func detectLocalWineDLLOverrides(gameDir string) string {
 	if len(found) == 0 {
 		return ""
 	}
+	sort.Strings(found)
 	return strings.Join(found, ",") + "=n,b"
 }
 
 // checkEmulatorPrerequisites verifica arquivos obrigatórios do console (chaves/BIOS/firmware)
-// antes de lançar o emulador, devolvendo uma orientação clara em vez de abrir uma janela de erro genérica.
-func checkEmulatorPrerequisites(emulatorID string) error {
-	if runtime.GOOS == "windows" {
-		return nil
-	}
+// em Linux, Windows e macOS antes de lançar o emulador, devolvendo uma orientação clara.
+func checkEmulatorPrerequisites(emulatorID, binPath string) error {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
 		return nil
 	}
+	binDir := ""
+	if binPath != "" {
+		binDir = filepath.Dir(binPath)
+	}
+	appData := os.Getenv("APPDATA")
+	localAppData := os.Getenv("LOCALAPPDATA")
+
 	switch strings.ToLower(strings.TrimSpace(emulatorID)) {
 	case "ryujinx":
-		keyPaths := []string{
-			filepath.Join(home, ".config", "Ryujinx", "system", "prod.keys"),
-			filepath.Join(home, ".local", "share", "Ryujinx", "system", "prod.keys"),
+		keyPaths := []string{}
+		switch runtime.GOOS {
+		case "windows":
+			if appData != "" {
+				keyPaths = append(keyPaths, filepath.Join(appData, "Ryujinx", "system", "prod.keys"))
+			}
+			if localAppData != "" {
+				keyPaths = append(keyPaths, filepath.Join(localAppData, "DriveSync", "emulators", "ryujinx", "portable", "system", "prod.keys"))
+			}
+			if binDir != "" {
+				keyPaths = append(keyPaths, filepath.Join(binDir, "portable", "system", "prod.keys"))
+			}
+		case "darwin":
+			keyPaths = append(keyPaths,
+				filepath.Join(home, "Library", "Application Support", "Ryujinx", "system", "prod.keys"),
+				filepath.Join(home, ".config", "Ryujinx", "system", "prod.keys"),
+			)
+		default:
+			keyPaths = append(keyPaths,
+				filepath.Join(home, ".config", "Ryujinx", "system", "prod.keys"),
+				filepath.Join(home, ".var", "app", "io.github.ryubing.Ryujinx", "config", "Ryujinx", "system", "prod.keys"),
+				filepath.Join(home, ".local", "share", "Ryujinx", "system", "prod.keys"),
+			)
 		}
 		for _, kp := range keyPaths {
 			if st, err := os.Stat(kp); err == nil && !st.IsDir() && st.Size() > 0 {
 				return nil
 			}
 		}
-		return fmt.Errorf("Ryujinx precisa do arquivo prod.keys do seu Nintendo Switch em %s para iniciar jogos", keyPaths[0])
+		if len(keyPaths) > 0 {
+			return fmt.Errorf("Ryujinx precisa do arquivo prod.keys do seu Nintendo Switch em %s para iniciar jogos", keyPaths[0])
+		}
 	case "pcsx2":
-		biosDir := filepath.Join(home, ".config", "PCSX2", "bios")
-		if !dirHasAnyFileWithExt(biosDir, ".bin", ".rom", ".rom1", ".rom2", ".nvm", ".mec") {
-			return fmt.Errorf("PCSX2 precisa de uma BIOS do PlayStation 2 (ex.: scph*.bin) na pasta %s para iniciar jogos", biosDir)
+		dirs := []string{}
+		switch runtime.GOOS {
+		case "windows":
+			dirs = append(dirs, filepath.Join(home, "Documents", "PCSX2", "bios"))
+			if appData != "" {
+				dirs = append(dirs, filepath.Join(appData, "PCSX2", "bios"))
+			}
+			if localAppData != "" {
+				dirs = append(dirs, filepath.Join(localAppData, "DriveSync", "emulators", "pcsx2", "bios"))
+			}
+			if binDir != "" {
+				dirs = append(dirs, filepath.Join(binDir, "bios"))
+			}
+		case "darwin":
+			dirs = append(dirs,
+				filepath.Join(home, "Library", "Application Support", "PCSX2", "bios"),
+				filepath.Join(home, ".config", "PCSX2", "bios"),
+			)
+		default:
+			dirs = append(dirs,
+				filepath.Join(home, ".config", "PCSX2", "bios"),
+				filepath.Join(home, ".var", "app", "net.pcsx2.PCSX2", "config", "PCSX2", "bios"),
+			)
 		}
-	case "duckstation":
-		dirs := []string{
-			filepath.Join(home, ".local", "share", "duckstation", "bios"),
-			filepath.Join(home, ".config", "duckstation", "bios"),
-		}
-		found := false
 		for _, d := range dirs {
-			if dirHasAnyFileWithExt(d, ".bin", ".rom") {
-				found = true
-				break
+			if dirHasAnyFileWithExt(d, ".bin", ".rom", ".rom1", ".rom2", ".nvm", ".mec") {
+				return nil
 			}
 		}
-		if !found {
+		if len(dirs) > 0 {
+			return fmt.Errorf("PCSX2 precisa de uma BIOS do PlayStation 2 (ex.: scph*.bin) na pasta %s para iniciar jogos", dirs[0])
+		}
+	case "duckstation":
+		dirs := []string{}
+		switch runtime.GOOS {
+		case "windows":
+			dirs = append(dirs, filepath.Join(home, "Documents", "DuckStation", "bios"))
+			if localAppData != "" {
+				dirs = append(dirs, filepath.Join(localAppData, "DriveSync", "emulators", "duckstation", "bios"))
+			}
+			if binDir != "" {
+				dirs = append(dirs, filepath.Join(binDir, "bios"))
+			}
+		case "darwin":
+			dirs = append(dirs,
+				filepath.Join(home, "Library", "Application Support", "DuckStation", "bios"),
+				filepath.Join(home, ".local", "share", "duckstation", "bios"),
+			)
+		default:
+			dirs = append(dirs,
+				filepath.Join(home, ".local", "share", "duckstation", "bios"),
+				filepath.Join(home, ".config", "duckstation", "bios"),
+				filepath.Join(home, ".var", "app", "org.duckstation.DuckStation", "config", "duckstation", "bios"),
+			)
+		}
+		for _, d := range dirs {
+			if dirHasAnyFileWithExt(d, ".bin", ".rom") {
+				return nil
+			}
+		}
+		if len(dirs) > 0 {
 			return fmt.Errorf("DuckStation precisa de uma BIOS do PlayStation 1 (ex.: scph5501.bin) em %s", dirs[0])
 		}
 	case "rpcs3":
-		flashDirs := []string{
-			filepath.Join(home, ".var", "app", "net.rpcs3.RPCS3", "config", "rpcs3", "dev_flash"),
-			filepath.Join(home, ".config", "rpcs3", "dev_flash"),
+		flashDirs := []string{}
+		switch runtime.GOOS {
+		case "windows":
+			if localAppData != "" {
+				flashDirs = append(flashDirs, filepath.Join(localAppData, "DriveSync", "emulators", "rpcs3", "dev_flash"))
+			}
+			if appData != "" {
+				flashDirs = append(flashDirs, filepath.Join(appData, "rpcs3", "dev_flash"))
+			}
+			if binDir != "" {
+				flashDirs = append(flashDirs, filepath.Join(binDir, "dev_flash"))
+			}
+		case "darwin":
+			flashDirs = append(flashDirs,
+				filepath.Join(home, "Library", "Application Support", "rpcs3", "dev_flash"),
+				filepath.Join(home, ".config", "rpcs3", "dev_flash"),
+			)
+		default:
+			flashDirs = append(flashDirs,
+				filepath.Join(home, ".var", "app", "net.rpcs3.RPCS3", "config", "rpcs3", "dev_flash"),
+				filepath.Join(home, ".config", "rpcs3", "dev_flash"),
+			)
 		}
-		installed := false
 		for _, fd := range flashDirs {
 			if entries, err := os.ReadDir(fd); err == nil && len(entries) > 0 {
-				installed = true
-				break
+				return nil
 			}
 		}
-		if !installed {
-			return fmt.Errorf("RPCS3 precisa do firmware oficial do PS3 (PS3UPDAT.PUP) instalado via File > Install Firmware")
-		}
+		return fmt.Errorf("RPCS3 precisa do firmware oficial do PS3 (PS3UPDAT.PUP) instalado via File > Install Firmware")
 	}
 	return nil
 }

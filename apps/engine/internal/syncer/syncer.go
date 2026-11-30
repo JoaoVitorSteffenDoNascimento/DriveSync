@@ -12,6 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime/debug"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -38,6 +39,7 @@ type Syncer struct {
 	listeners       []EventListener
 	changePageToken string
 	lastVCSSync     map[string]time.Time
+	priorityYield   func() bool
 }
 
 func New(store *db.Store, driveAPI drive.API, listener EventListener) *Syncer {
@@ -62,6 +64,32 @@ func (s *Syncer) SetDriveAPI(api drive.API) {
 	s.presence = presence.NewManager(s.store, api)
 	s.changePageToken = ""
 	s.lastVCSSync = make(map[string]time.Time)
+}
+
+// SetPriorityYieldCheck registra um callback de QoS Game-First: quando um jogo na nuvem
+// está em tela de loading ou baixando blocos ativamente, o syncer pausa novos uploads/downloads
+// em segundo plano para eliminar bufferbloat e manter latência mínima no jogo.
+func (s *Syncer) SetPriorityYieldCheck(fn func() bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.priorityYield = fn
+}
+
+func (s *Syncer) waitForPriorityYield(ctx context.Context) bool {
+	s.mu.Lock()
+	fn := s.priorityYield
+	s.mu.Unlock()
+	if fn == nil {
+		return true
+	}
+	for fn() {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+	return true
 }
 
 func (s *Syncer) getDriveAPI() drive.API {
@@ -940,14 +968,32 @@ func (s *Syncer) SyncFolder(ctx context.Context, folderID string) error {
 		}
 	}
 
-	// Executa downloads e uploads independentes em paralelo (até 3 workers HTTP/2 concorrentes)
+	// Ordena uploads por pasta e tamanho crescente: termina um jogo inteiro antes do próximo
+	// (liberando espaço e deixando jogável mais rápido) e maximiza localidade de dirCache/freshFolders.
+	if len(pendingUploads) > 1 {
+		sort.Slice(pendingUploads, func(i, j int) bool {
+			di := path.Dir(pendingUploads[i].relPath)
+			dj := path.Dir(pendingUploads[j].relPath)
+			if di != dj {
+				return di < dj
+			}
+			if pendingUploads[i].loc.Size != pendingUploads[j].loc.Size {
+				return pendingUploads[i].loc.Size < pendingUploads[j].loc.Size
+			}
+			return pendingUploads[i].relPath < pendingUploads[j].relPath
+		})
+	}
+
+	// Executa downloads e uploads independentes em paralelo (até 6 workers HTTP/2 concorrentes
+	// com chunks de 4 MiB: satura links residenciais sem causar bufferbloat extremo em Wi-Fi
+	// e cede passagem automaticamente quando um jogo na nuvem entra em loading via QoS Game-First).
 	if len(pendingDownloads) > 0 || len(pendingUploads) > 0 {
 		var xferMu sync.Mutex
 		var xferWG sync.WaitGroup
-		xferSem := make(chan struct{}, 3)
+		xferSem := make(chan struct{}, 6)
 
 		for _, dt := range pendingDownloads {
-			if ctx.Err() != nil {
+			if ctx.Err() != nil || !s.waitForPriorityYield(ctx) {
 				break
 			}
 			xferWG.Add(1)
@@ -955,6 +1001,9 @@ func (s *Syncer) SyncFolder(ctx context.Context, folderID string) error {
 			go func(task downloadTask) {
 				defer xferWG.Done()
 				defer func() { <-xferSem }()
+				if !s.waitForPriorityYield(ctx) {
+					return
+				}
 				if err := s.downloadEntry(ctx, driveAPI, folder, task.rem); err != nil {
 					xferMu.Lock()
 					hadErrors++
@@ -975,7 +1024,7 @@ func (s *Syncer) SyncFolder(ctx context.Context, folderID string) error {
 		}
 
 		for _, ut := range pendingUploads {
-			if ctx.Err() != nil {
+			if ctx.Err() != nil || !s.waitForPriorityYield(ctx) {
 				break
 			}
 			xferWG.Add(1)
@@ -983,6 +1032,9 @@ func (s *Syncer) SyncFolder(ctx context.Context, folderID string) error {
 			go func(task uploadTask) {
 				defer xferWG.Done()
 				defer func() { <-xferSem }()
+				if !s.waitForPriorityYield(ctx) {
+					return
+				}
 				if err := s.uploadEntry(ctx, driveAPI, folder, settings, account, task.loc, task.existingID, maxBytes); err != nil {
 					if errors.Is(err, drive.ErrExceedsMaxUpload) {
 						s.recordBlocked4GB(folder, task.loc)

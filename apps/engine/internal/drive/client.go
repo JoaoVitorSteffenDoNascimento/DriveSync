@@ -30,8 +30,8 @@ import (
 const (
 	folderMimeType = "application/vnd.google-apps.folder"
 	gdocPrefix     = "application/vnd.google-apps."
-	uploadChunkSz  = 4 * 1024 * 1024 // 4 MiB (múltiplo de 256 KiB exigido pelo Google Drive; menor pico de RAM)
-	dirCacheTTL    = 90 * time.Second
+	uploadChunkSz  = 4 * 1024 * 1024 // 4 MiB (múltiplo de 256 KiB; equilibra throughput alto e baixo bufferbloat em Wi-Fi)
+	dirCacheTTL    = 10 * time.Minute
 )
 
 type cachedDirEntry struct {
@@ -40,21 +40,26 @@ type cachedDirEntry struct {
 }
 
 type GoogleDriveClient struct {
-	httpClient    *http.Client
-	baseTransport *http.Transport
-	apiBaseURL    string
-	uploadURL     string
+	httpClient      *http.Client
+	baseTransport   *http.Transport
+	streamClient    *http.Client   // transporte HTTP/2 dedicado para DownloadRange (zero Head-of-Line Blocking com uploads)
+	streamTransport *http.Transport
+	apiBaseURL      string
+	uploadURL       string
 
-	dirMu    sync.RWMutex
-	dirCache map[string]cachedDirEntry
+	ensureMu      sync.Mutex
+	dirMu         sync.RWMutex
+	dirCache      map[string]cachedDirEntry
+	freshFolders  map[string]time.Time
+	freshUploaded map[string]struct{}
 }
 
-func NewGoogleDriveClient(ts oauth2.TokenSource) *GoogleDriveClient {
+func newDriveHTTPTransport(respHeaderTimeout time.Duration) *http.Transport {
 	dialer := &net.Dialer{
 		Timeout:   10 * time.Second,
 		KeepAlive: 15 * time.Second,
 	}
-	baseTransport := &http.Transport{
+	return &http.Transport{
 		Proxy: http.ProxyFromEnvironment,
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			conn, err := dialer.DialContext(ctx, network, addr)
@@ -72,16 +77,21 @@ func NewGoogleDriveClient(ts oauth2.TokenSource) *GoogleDriveClient {
 			PingTimeout:      5 * time.Second,
 			WriteByteTimeout: 15 * time.Second,
 		},
-		MaxIdleConns:          64,
-		MaxIdleConnsPerHost:   32,
-		MaxConnsPerHost:       32,
-		IdleConnTimeout:       60 * time.Second,
+		MaxIdleConns:          96,
+		MaxIdleConnsPerHost:   64,
+		MaxConnsPerHost:       64,
+		IdleConnTimeout:       90 * time.Second,
 		TLSHandshakeTimeout:   10 * time.Second,
-		ResponseHeaderTimeout: 20 * time.Second,
+		ResponseHeaderTimeout: respHeaderTimeout,
 		ExpectContinueTimeout: 1 * time.Second,
-		ReadBufferSize:        64 * 1024,
-		WriteBufferSize:       64 * 1024,
+		ReadBufferSize:        128 * 1024,
+		WriteBufferSize:       128 * 1024,
 	}
+}
+
+func NewGoogleDriveClient(ts oauth2.TokenSource) *GoogleDriveClient {
+	baseTransport := newDriveHTTPTransport(20 * time.Second)
+	streamTransport := newDriveHTTPTransport(12 * time.Second)
 	return &GoogleDriveClient{
 		httpClient: &http.Client{
 			Transport: &oauth2.Transport{
@@ -90,19 +100,27 @@ func NewGoogleDriveClient(ts oauth2.TokenSource) *GoogleDriveClient {
 			},
 		},
 		baseTransport: baseTransport,
-		apiBaseURL:    "https://www.googleapis.com/drive/v3",
-		uploadURL:     "https://www.googleapis.com/upload/drive/v3",
-		dirCache:      make(map[string]cachedDirEntry),
+		streamClient: &http.Client{
+			Transport: &oauth2.Transport{
+				Source: ts,
+				Base:   streamTransport,
+			},
+		},
+		streamTransport: streamTransport,
+		apiBaseURL:      "https://www.googleapis.com/drive/v3",
+		uploadURL:       "https://www.googleapis.com/upload/drive/v3",
+		dirCache:        make(map[string]cachedDirEntry),
 	}
 }
 
 // NewGoogleDriveClientWithBase é útil para testes unitários/integração usando httptest.Server.
 func NewGoogleDriveClientWithBase(httpClient *http.Client, apiBaseURL, uploadURL string) *GoogleDriveClient {
 	return &GoogleDriveClient{
-		httpClient: httpClient,
-		apiBaseURL: strings.TrimRight(apiBaseURL, "/"),
-		uploadURL:  strings.TrimRight(uploadURL, "/"),
-		dirCache:   make(map[string]cachedDirEntry),
+		httpClient:   httpClient,
+		streamClient: httpClient,
+		apiBaseURL:   strings.TrimRight(apiBaseURL, "/"),
+		uploadURL:    strings.TrimRight(uploadURL, "/"),
+		dirCache:     make(map[string]cachedDirEntry),
 	}
 }
 
@@ -239,6 +257,20 @@ func retryBackoffDelay(attempt int, resp *http.Response) time.Duration {
 }
 
 func (c *GoogleDriveClient) doRequestWithRetry(ctx context.Context, buildReq func() (*http.Request, error)) (*http.Response, error) {
+	return c.doClientRequestWithRetry(ctx, c.httpClient, c.baseTransport, buildReq)
+}
+
+func (c *GoogleDriveClient) doStreamRequestWithRetry(ctx context.Context, buildReq func() (*http.Request, error)) (*http.Response, error) {
+	cli := c.streamClient
+	tr := c.streamTransport
+	if cli == nil {
+		cli = c.httpClient
+		tr = c.baseTransport
+	}
+	return c.doClientRequestWithRetry(ctx, cli, tr, buildReq)
+}
+
+func (c *GoogleDriveClient) doClientRequestWithRetry(ctx context.Context, cli *http.Client, tr *http.Transport, buildReq func() (*http.Request, error)) (*http.Response, error) {
 	const maxAttempts = 4
 	var lastErr error
 	for attempt := 0; attempt < maxAttempts; attempt++ {
@@ -249,16 +281,16 @@ func (c *GoogleDriveClient) doRequestWithRetry(ctx context.Context, buildReq fun
 		if err != nil {
 			return nil, err
 		}
-		resp, err := c.httpClient.Do(req)
+		resp, err := cli.Do(req)
 		if err == nil && !isRetryableStatus(resp.StatusCode) {
 			return resp, nil
 		}
 		if err != nil {
 			// Fecha conexões idle/meia-abertas (ex.: troca de IP/Wi-Fi em HTTP/2) para forçar novo socket na tentativa seguinte.
-			if c.baseTransport != nil {
-				c.baseTransport.CloseIdleConnections()
-			} else if c.httpClient != nil {
-				c.httpClient.CloseIdleConnections()
+			if tr != nil {
+				tr.CloseIdleConnections()
+			} else if cli != nil {
+				cli.CloseIdleConnections()
 			}
 		}
 		if attempt == maxAttempts-1 {
@@ -559,50 +591,38 @@ func (c *GoogleDriveClient) findChildFolder(ctx context.Context, parentID, name 
 	return id, ok, err
 }
 
-// findChildItem procura um filho direto por nome (exato primeiro, case-insensitive como fallback).
+// findChildItem procura um filho direto por nome usando filtro indexado `name = '...'` O(1) no Google Drive
+// (evita varreduras O(N²) paginadas de milhares de arquivos a cada upload em bibliotecas de jogos).
 func (c *GoogleDriveClient) findChildItem(ctx context.Context, parentID, name string, wantFolder bool) (string, bool, error) {
 	op := "!="
 	if wantFolder {
 		op = "="
 	}
-	query := fmt.Sprintf("'%s' in parents and mimeType %s '%s' and trashed = false",
-		escapeQueryLiteral(parentID), op, folderMimeType)
+	query := fmt.Sprintf("'%s' in parents and name = '%s' and mimeType %s '%s' and trashed = false",
+		escapeQueryLiteral(parentID), escapeQueryLiteral(name), op, folderMimeType)
 
-	pageToken := ""
-	caseMatchID := ""
-	for {
-		params := url.Values{}
-		params.Set("q", query)
-		params.Set("pageSize", "1000")
-		params.Set("supportsAllDrives", "true")
-		params.Set("includeItemsFromAllDrives", "true")
-		params.Set("fields", "nextPageToken,files(id,name)")
-		if pageToken != "" {
-			params.Set("pageToken", pageToken)
-		}
+	params := url.Values{}
+	params.Set("q", query)
+	params.Set("pageSize", "10")
+	params.Set("supportsAllDrives", "true")
+	params.Set("includeItemsFromAllDrives", "true")
+	params.Set("fields", "files(id,name)")
 
-		var resp struct {
-			NextPageToken string      `json:"nextPageToken"`
-			Files         []driveFile `json:"files"`
-		}
-		if err := c.doJSON(ctx, http.MethodGet, c.apiBaseURL+"/files?"+params.Encode(), nil, &resp); err != nil {
-			return "", false, err
-		}
-		for _, f := range resp.Files {
-			if f.Name == name {
-				return f.ID, true, nil
-			}
-			if caseMatchID == "" && strings.EqualFold(f.Name, name) {
-				caseMatchID = f.ID
-			}
-		}
-		if resp.NextPageToken == "" {
-			break
-		}
-		pageToken = resp.NextPageToken
+	var resp struct {
+		Files []driveFile `json:"files"`
 	}
-	if caseMatchID != "" {
-		return caseMatchID, true, nil
+	if err := c.doJSON(ctx, http.MethodGet, c.apiBaseURL+"/files?"+params.Encode(), nil, &resp); err != nil {
+		return "", false, err
+	}
+	for _, f := range resp.Files {
+		if f.Name == name {
+			return f.ID, true, nil
+		}
+	}
+	for _, f := range resp.Files {
+		if strings.EqualFold(f.Name, name) {
+			return f.ID, true, nil
+		}
 	}
 	return "", false, nil
 }
@@ -612,8 +632,31 @@ func (c *GoogleDriveClient) EnsurePath(ctx context.Context, rootFolderID string,
 	if clean == "" || clean == "." {
 		return rootFolderID, nil
 	}
+	// Fast-path sem lock global se todos os segmentos já estão no dirCache (O(profundidade) em memória)
+	segs := strings.Split(clean, "/")
+	fastID := rootFolderID
+	allCached := true
+	for _, seg := range segs {
+		if seg == "" || seg == "." {
+			continue
+		}
+		if cachedID, ok := c.getCachedDir(fastID, seg); ok {
+			fastID = cachedID
+		} else {
+			allCached = false
+			break
+		}
+	}
+	if allCached {
+		return fastID, nil
+	}
+
+	// Slow-path serializado por ensureMu: impede que 10 workers concorrentes criem pastas duplicadas no Drive
+	c.ensureMu.Lock()
+	defer c.ensureMu.Unlock()
+
 	currID := rootFolderID
-	for _, seg := range strings.Split(clean, "/") {
+	for _, seg := range segs {
 		if seg == "" || seg == "." {
 			continue
 		}
@@ -629,6 +672,8 @@ func (c *GoogleDriveClient) EnsurePath(ctx context.Context, rootFolderID string,
 		if err != nil {
 			return "", err
 		}
+		c.putCachedDir(currID, seg, created.ID)
+		c.markFreshFolder(created.ID)
 		currID = created.ID
 	}
 	return currID, nil
@@ -895,7 +940,7 @@ func (c *GoogleDriveClient) DownloadRange(ctx context.Context, fileID string, st
 	}
 	u := fmt.Sprintf("%s/files/%s?alt=media&supportsAllDrives=true", c.apiBaseURL, url.PathEscape(strings.TrimSpace(fileID)))
 	rangeHeader := fmt.Sprintf("bytes=%d-%d", start, end)
-	resp, err := c.doRequestWithRetry(ctx, func() (*http.Request, error) {
+	resp, err := c.doStreamRequestWithRetry(ctx, func() (*http.Request, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 		if err != nil {
 			return nil, err
@@ -920,8 +965,8 @@ func (c *GoogleDriveClient) DownloadRange(ctx context.Context, fileID string, st
 	}
 
 	maxExpected := (end - start) + 1
-	if maxExpected > 8<<20 {
-		maxExpected = 8 << 20 // guarda contra respostas anômalas
+	if maxExpected > 16<<20 {
+		maxExpected = 16 << 20 // guarda contra respostas anômalas (suporta spans coalescidos até 16 MiB)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxExpected+1))
 	if err != nil {
@@ -944,6 +989,46 @@ func (c *GoogleDriveClient) DownloadRange(ctx context.Context, fileID string, st
 		totalSize = resp.ContentLength
 	}
 	return data, totalSize, nil
+}
+
+func (c *GoogleDriveClient) markFreshFolder(folderID string) {
+	if folderID == "" {
+		return
+	}
+	c.dirMu.Lock()
+	if c.freshFolders == nil {
+		c.freshFolders = make(map[string]time.Time)
+	}
+	if len(c.freshFolders) > 4096 {
+		c.freshFolders = make(map[string]time.Time)
+		c.freshUploaded = nil
+	}
+	c.freshFolders[folderID] = time.Now().Add(dirCacheTTL)
+	c.dirMu.Unlock()
+}
+
+// skipLookupForFreshFolder retorna true quando a pasta foi recém-criada por nós nesta sessão
+// e este nome de arquivo ainda não foi enviado para ela, poupando 50% das requisições HTTP de upload.
+func (c *GoogleDriveClient) skipLookupForFreshFolder(parentID, name string) bool {
+	if parentID == "" || name == "" {
+		return false
+	}
+	now := time.Now()
+	c.dirMu.Lock()
+	defer c.dirMu.Unlock()
+	exp, ok := c.freshFolders[parentID]
+	if !ok || now.After(exp) {
+		return false
+	}
+	if c.freshUploaded == nil {
+		c.freshUploaded = make(map[string]struct{}, 256)
+	}
+	key := parentID + "/" + strings.ToLower(name)
+	if _, seen := c.freshUploaded[key]; seen {
+		return false
+	}
+	c.freshUploaded[key] = struct{}{}
+	return true
 }
 
 func (c *GoogleDriveClient) UploadFile(
@@ -979,7 +1064,7 @@ func (c *GoogleDriveClient) UploadFile(
 		return RemoteEntry{}, fmt.Errorf("%w (%d bytes > %d bytes)", ErrExceedsMaxUpload, size, maxBytes)
 	}
 
-	if existingFileID == "" {
+	if existingFileID == "" && !c.skipLookupForFreshFolder(parentID, remoteName) {
 		if foundID, ok, err := c.findChildItem(ctx, parentID, remoteName, false); err == nil && ok {
 			// Se um arquivo com o mesmo nome acabou de surgir na nuvem (outro usuário/dispositivo),
 			// só reutiliza para arquivos internos de controle (senderEmail == ""); para arquivos de usuário,

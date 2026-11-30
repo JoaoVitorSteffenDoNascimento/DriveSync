@@ -18,7 +18,9 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -65,6 +67,18 @@ type cachedFolderEntry struct {
 	expiresAt time.Time
 }
 
+// folderCloudIndex mantém um índice em memória O(1) por caminho/fileID e árvore pré-calculada
+// por diretório para eliminar consultas SQLite completas (SELECT * FROM synced_files) e varreduras
+// O(N) a cada requisição GET/HEAD/PROPFIND do WebDAV/rclone — essencial para bibliotecas com 10k-100k arquivos.
+type folderCloudIndex struct {
+	expiresAt  time.Time
+	byPath     map[string]db.SyncedFileRecord
+	byFileID   map[string]db.SyncedFileRecord
+	dirModTime map[string]time.Time
+	dirSubdirs map[string][]string
+	dirFiles   map[string][]string
+}
+
 // lowLatencyListener aplica TCP_NODELAY, KeepAlive curto e buffers maiores para múltiplos jogadores em LAN.
 type lowLatencyListener struct {
 	net.Listener
@@ -105,23 +119,35 @@ type Server struct {
 	shares  map[string]shareEntry
 
 	// Ponto de montagem virtual FUSE (rclone mount sobre o próprio WebDAV local) para play 100% nuvem em 1 clique
-	mountMu   sync.Mutex
-	mountDir  string
-	mountPort int
-	mountCmd  *exec.Cmd
+	mountMu       sync.Mutex
+	mountDir      string
+	mountPort     int
+	mountCmd      *exec.Cmd
+	prefetchGames map[string]bool
+	lastLaunch    map[string]time.Time
 
 	// Deduplicação (singleflight) de blocos em voo para múltiplos jogadores lendo o mesmo jogo da nuvem
 	inFlightMu sync.Mutex
 	inFlight   map[string]*inflightBlock
 
-	// Semáforo de read-ahead em background para nunca saturar CPU/RAM/cota da nuvem
+	// Perfil auto-adaptativo de hardware (ultra_low / mid_gamer 4c-8GB / high_gamer 6c-16GB / enthusiast)
+	hwProfile   HardwareProfile
 	prefetchSem chan struct{}
 
-	// Caches leves com TTL para zerar queries SQLite e GetFileMeta repetidos a cada Range
+	// Sinalização Demand-First: pausa prefetch de background enquanto o jogo está em tela de loading real
+	activeDemandMisses atomic.Int64
+	lastDemandUnixNano atomic.Int64
+
+	// Aprendizado de padrão de boot/loading por jogo (.access-trace)
+	accessTraces *accessTraceManager
+
+	// Caches leves com TTL para zerar queries SQLite e GetFileMeta repetidos a cada Range/PROPFIND
 	metaMu      sync.RWMutex
 	metaCache   map[string]cachedFileMeta
 	folderMu    sync.RWMutex
 	folderCache map[string]cachedFolderEntry
+	cloudIdxMu  sync.RWMutex
+	cloudIdx    map[string]*folderCloudIndex
 
 	bytesServed        atomic.Int64
 	rangeRequests      atomic.Int64
@@ -134,10 +160,16 @@ type Server struct {
 }
 
 func NewServer(store *db.Store, dataDir string, cloudSource func(ctx context.Context) (CloudRangeReader, error)) (*Server, error) {
+	hp := DetectHardwareProfile()
 	cacheDir := filepath.Join(dataDir, "stream-cache")
 	bc, err := NewBlockCache(cacheDir, DefaultCacheMaxSize, DefaultBlockSize)
 	if err != nil {
 		return nil, err
+	}
+	bc.SetRAMMaxBytes(hp.RAMCacheBytes)
+	slots := hp.PrefetchSemSlots
+	if slots < 8 {
+		slots = 8
 	}
 	return &Server{
 		store:       store,
@@ -146,25 +178,178 @@ func NewServer(store *db.Store, dataDir string, cloudSource func(ctx context.Con
 		cloudSource: cloudSource,
 		shares:      make(map[string]shareEntry),
 		inFlight:    make(map[string]*inflightBlock),
-		prefetchSem: make(chan struct{}, 4),
-		metaCache:   make(map[string]cachedFileMeta),
+		hwProfile:    hp,
+		prefetchSem:  make(chan struct{}, slots),
+		accessTraces: newAccessTraceManager(dataDir),
+		metaCache:    make(map[string]cachedFileMeta),
 		folderCache: make(map[string]cachedFolderEntry),
+		cloudIdx:    make(map[string]*folderCloudIndex),
 	}, nil
 }
 
-// SetRAMCacheProfile ajusta o cache quente L1 em RAM conforme o perfil de memória ativo.
+func (s *Server) hardwareProfile() HardwareProfile {
+	s.mu.RLock()
+	hp := s.hwProfile
+	s.mu.RUnlock()
+	if hp.RangeBatchMaxBlocks <= 0 {
+		return DetectHardwareProfile()
+	}
+	return hp
+}
+
+func (s *Server) getPrefetchSem() chan struct{} {
+	s.mu.RLock()
+	sem := s.prefetchSem
+	s.mu.RUnlock()
+	return sem
+}
+
+// isGameLoadingNow indica se há tela de loading / demanda real da nuvem acontecendo agora
+// (ou nos últimos 600 ms), para que o prefetch de background ceda 100% da rede e CPU ao jogo.
+func (s *Server) isGameLoadingNow() bool {
+	if s.activeDemandMisses.Load() > 0 {
+		return true
+	}
+	last := s.lastDemandUnixNano.Load()
+	return last > 0 && time.Now().UnixNano()-last < int64(600*time.Millisecond)
+}
+
+// IsGameStreamingBusy informa ao syncer em background se há streaming ativo ou demanda recente
+// (últimos 4s) de um jogo 100% nuvem, ativando QoS Game-First automático para evitar bufferbloat.
+func (s *Server) IsGameStreamingBusy() bool {
+	if s == nil {
+		return false
+	}
+	if s.activeDemandMisses.Load() > 0 || s.activeStreams.Load() > 0 {
+		return true
+	}
+	last := s.lastDemandUnixNano.Load()
+	return last > 0 && time.Now().UnixNano()-last < int64(4*time.Second)
+}
+
+// SetRAMCacheProfile ajusta o perfil de streaming/RAM conforme a preferência escolhida
+// respeitando o hardware real (CPU e RAM) para evitar OOM em PCs fracos e extrair máximo desempenho em 8-16 GB.
 func (s *Server) SetRAMCacheProfile(profile string) {
 	if s == nil || s.cache == nil {
 		return
 	}
-	switch strings.ToLower(strings.TrimSpace(profile)) {
-	case "performance":
-		s.cache.SetRAMMaxBytes(16 << 20) // 16 MiB em RAM quente
-	case "balanced":
-		s.cache.SetRAMMaxBytes(8 << 20) // 8 MiB em RAM quente
-	default:
-		s.cache.SetRAMMaxBytes(4 << 20) // 4 MiB em RAM quente (ultra_light, respeitando teto < 50 MiB)
+	hp := SelectHardwareProfile(runtime.NumCPU(), detectTotalRAMMB(), profile)
+	s.mu.Lock()
+	s.hwProfile = hp
+	if hp.PrefetchSemSlots > 0 && (s.prefetchSem == nil || cap(s.prefetchSem) != hp.PrefetchSemSlots) {
+		s.prefetchSem = make(chan struct{}, hp.PrefetchSemSlots)
 	}
+	s.mu.Unlock()
+	s.cache.SetRAMMaxBytes(hp.RAMCacheBytes)
+}
+
+// InvalidateCloudIndex limpa o índice WebDAV/nuvem em memória para uma pasta (ou todas se vazio).
+func (s *Server) InvalidateCloudIndex(folderID string) {
+	if s == nil {
+		return
+	}
+	s.cloudIdxMu.Lock()
+	defer s.cloudIdxMu.Unlock()
+	if folderID == "" {
+		s.cloudIdx = make(map[string]*folderCloudIndex)
+		return
+	}
+	delete(s.cloudIdx, folderID)
+}
+
+func (s *Server) getCloudIndex(folderID string) (*folderCloudIndex, error) {
+	now := time.Now()
+	s.cloudIdxMu.RLock()
+	if idx, ok := s.cloudIdx[folderID]; ok && now.Before(idx.expiresAt) {
+		s.cloudIdxMu.RUnlock()
+		return idx, nil
+	}
+	s.cloudIdxMu.RUnlock()
+
+	synced, err := s.store.GetSyncedFiles(folderID)
+	if err != nil {
+		return nil, err
+	}
+
+	idx := &folderCloudIndex{
+		expiresAt:  now.Add(10 * time.Second),
+		byPath:     make(map[string]db.SyncedFileRecord, len(synced)),
+		byFileID:   make(map[string]db.SyncedFileRecord, len(synced)),
+		dirModTime: make(map[string]time.Time),
+		dirSubdirs: make(map[string][]string),
+		dirFiles:   make(map[string][]string),
+	}
+	subdirSeen := make(map[string]map[string]bool)
+
+	for relKey, rec := range synced {
+		if rec.RemoteFileID == "" || rec.DeletedOnRemote {
+			continue
+		}
+		normKey := strings.Trim(path.Clean("/"+filepath.ToSlash(relKey)), "/")
+		if normKey == "" {
+			continue
+		}
+		idx.byPath[normKey] = rec
+		if _, exists := idx.byFileID[rec.RemoteFileID]; !exists || rec.LocalSize > idx.byFileID[rec.RemoteFileID].LocalSize {
+			idx.byFileID[rec.RemoteFileID] = rec
+		}
+
+		mt := parseSyncedModTime(rec)
+		// Registra arquivo no seu diretório pai direto
+		parent := ""
+		base := normKey
+		if slash := strings.LastIndexByte(normKey, '/'); slash >= 0 {
+			parent = normKey[:slash]
+			base = normKey[slash+1:]
+		}
+		if base != "" && base != config.ControlDirName && base != config.QuarantineDirName && !strings.HasSuffix(base, ".drivesync.part") {
+			idx.dirFiles[parent] = append(idx.dirFiles[parent], base)
+		}
+
+		// Registra todos os diretórios ancestrais na árvore para PROPFIND O(filhos)
+		cur := parent
+		for {
+			if prev, ok := idx.dirModTime[cur]; !ok || mt.After(prev) {
+				idx.dirModTime[cur] = mt
+			}
+			if cur == "" {
+				break
+			}
+			up := ""
+			seg := cur
+			if slash := strings.LastIndexByte(cur, '/'); slash >= 0 {
+				up = cur[:slash]
+				seg = cur[slash+1:]
+			}
+			if seg != "" && seg != config.ControlDirName && seg != config.QuarantineDirName {
+				m := subdirSeen[up]
+				if m == nil {
+					m = make(map[string]bool)
+					subdirSeen[up] = m
+				}
+				if !m[seg] {
+					m[seg] = true
+					idx.dirSubdirs[up] = append(idx.dirSubdirs[up], seg)
+				}
+			}
+			cur = up
+		}
+	}
+
+	for d := range idx.dirSubdirs {
+		sort.Strings(idx.dirSubdirs[d])
+	}
+	for d := range idx.dirFiles {
+		sort.Strings(idx.dirFiles[d])
+	}
+
+	s.cloudIdxMu.Lock()
+	if s.cloudIdx == nil {
+		s.cloudIdx = make(map[string]*folderCloudIndex)
+	}
+	s.cloudIdx[folderID] = idx
+	s.cloudIdxMu.Unlock()
+	return idx, nil
 }
 
 // SetBlockCache permite substituir o cache (útil para testes com blocos menores).
@@ -251,6 +436,9 @@ func (s *Server) stopLocked() error {
 }
 
 func (s *Server) Stop() error {
+	if s.accessTraces != nil {
+		s.accessTraces.Flush()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.stopLocked()
@@ -314,6 +502,10 @@ func (s *Server) statusLocked() config.StreamStatus {
 		AvgCloudLatencyMs:  avgLatencyMs,
 		LastCloudLatencyMs: s.lastCloudLatencyMs.Load(),
 		ActiveStreams:      int(s.activeStreams.Load()),
+		HardwareTier:       s.hwProfile.Tier,
+		CPUCores:           s.hwProfile.CPUCores,
+		TotalRAMMB:         s.hwProfile.TotalRAMMB,
+		RangeBatchMax:      s.hwProfile.RangeBatchMaxBlocks,
 		MountCommands:      BuildMountCommands(baseURL, webdavURL, primaryLAN, port),
 	}
 }
@@ -513,7 +705,7 @@ func (s *Server) handleLocalFiles(w http.ResponseWriter, r *http.Request) {
 
 // --- Cloud Streaming sob demanda com L1 RAM + L2 Disco + Singleflight Multi-Jogador + Read-Ahead ---
 
-func (s *Server) fetchBlock(ctx context.Context, reader CloudRangeReader, fileID string, blkIdx int64, totalSize int64) ([]byte, error) {
+func (s *Server) fetchBlock(ctx context.Context, reader CloudRangeReader, fileID string, blkIdx int64, totalSize int64, skipDiskL2 bool, isDemand bool) ([]byte, error) {
 	if data, ok := s.cache.Get(fileID, blkIdx); ok {
 		return data, nil
 	}
@@ -526,6 +718,15 @@ func (s *Server) fetchBlock(ctx context.Context, reader CloudRangeReader, fileID
 	end := start + blkSize - 1
 	if end >= totalSize {
 		end = totalSize - 1
+	}
+
+	if isDemand {
+		s.activeDemandMisses.Add(1)
+		s.lastDemandUnixNano.Store(time.Now().UnixNano())
+		defer func() {
+			s.activeDemandMisses.Add(-1)
+			s.lastDemandUnixNano.Store(time.Now().UnixNano())
+		}()
 	}
 
 	flightKey := fmt.Sprintf("%s:%d", fileID, blkIdx)
@@ -547,7 +748,7 @@ func (s *Server) fetchBlock(ctx context.Context, reader CloudRangeReader, fileID
 	t0 := time.Now()
 	// Usa contexto desacoplado com timeout para que o cancelamento de 1 jogador não aborte
 	// o download que outros jogadores já estão aguardando no mesmo singleflight.
-	dlCtx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	dlCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	data, _, err := reader.DownloadRange(dlCtx, fileID, start, end)
 	cancel()
 
@@ -559,7 +760,12 @@ func (s *Server) fetchBlock(ctx context.Context, reader CloudRangeReader, fileID
 		s.lastCloudLatencyMs.Store(latMs)
 		s.cloudLatencySumMs.Add(latMs)
 		s.cloudFetchCount.Add(1)
-		_ = s.cache.Put(fileID, blkIdx, data)
+		if skipDiskL2 {
+			// FUSE/rclone já persiste no cache VFS em disco: evita dupla escrita em SSD/eMMC!
+			s.cache.PutRAMOnly(fileID, blkIdx, data)
+		} else {
+			s.cache.PutAsync(fileID, blkIdx, data)
+		}
 	}
 
 	call.data = data
@@ -576,56 +782,207 @@ func (s *Server) fetchBlock(ctx context.Context, reader CloudRangeReader, fileID
 	return data, err
 }
 
-// scheduleReadAhead antecipa os próximos blocos sequenciais em background sem bloquear o jogador atual.
-func (s *Server) scheduleReadAhead(reader CloudRangeReader, fileID string, startBlk int64, count int64, totalSize int64) {
-	if s.cache == nil || reader == nil || totalSize <= 0 {
+// fetchBlockSpan baixa até `spanCount` blocos contíguos a partir de `startBlk` em UMA ÚNICA
+// requisição HTTP Range ao Google Drive (ex.: 2/4/8 MiB em 1 round-trip em vez de 2/4/8 round-trips!),
+// registrando singleflight para todos os blocos da janela e populando cada fatia de 1 MiB no cache.
+func (s *Server) fetchBlockSpan(ctx context.Context, reader CloudRangeReader, fileID string, startBlk int64, spanCount int64, totalSize int64, skipDiskL2 bool, isDemand bool) ([]byte, error) {
+	if spanCount <= 1 {
+		return s.fetchBlock(ctx, reader, fileID, startBlk, totalSize, skipDiskL2, isDemand)
+	}
+	if data, ok := s.cache.Get(fileID, startBlk); ok {
+		return data, nil
+	}
+
+	blkSize := s.cache.BlockSize()
+	if startBlk*blkSize >= totalSize {
+		return nil, io.EOF
+	}
+
+	// Reserva contiguamente no singleflight os blocos ainda ausentes no cache e fora de voo
+	var calls []*inflightBlock
+	var keys []string
+	var blkIndices []int64
+
+	s.inFlightMu.Lock()
+	// Se o bloco inicial já está em voo por outra goroutine, aguarda ele diretamente
+	firstKey := fmt.Sprintf("%s:%d", fileID, startBlk)
+	if existing, ok := s.inFlight[firstKey]; ok {
+		s.inFlightMu.Unlock()
+		s.coalescedWaits.Add(1)
+		select {
+		case <-existing.done:
+			return existing.data, existing.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	for i := int64(0); i < spanCount; i++ {
+		bIdx := startBlk + i
+		if bIdx*blkSize >= totalSize {
+			break
+		}
+		if i > 0 && s.cache.Has(fileID, bIdx) {
+			break
+		}
+		k := fmt.Sprintf("%s:%d", fileID, bIdx)
+		if _, busy := s.inFlight[k]; busy {
+			break
+		}
+		c := &inflightBlock{done: make(chan struct{})}
+		s.inFlight[k] = c
+		calls = append(calls, c)
+		keys = append(keys, k)
+		blkIndices = append(blkIndices, bIdx)
+	}
+	s.inFlightMu.Unlock()
+
+	if len(calls) == 0 {
+		return s.fetchBlock(ctx, reader, fileID, startBlk, totalSize, skipDiskL2, isDemand)
+	}
+
+	if isDemand {
+		s.activeDemandMisses.Add(1)
+		s.lastDemandUnixNano.Store(time.Now().UnixNano())
+		defer func() {
+			s.activeDemandMisses.Add(-1)
+			s.lastDemandUnixNano.Store(time.Now().UnixNano())
+		}()
+	}
+
+	startByte := startBlk * blkSize
+	endByte := (startBlk+int64(len(calls)))*blkSize - 1
+	if endByte >= totalSize {
+		endByte = totalSize - 1
+	}
+
+	t0 := time.Now()
+	dlCtx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+	raw, _, err := reader.DownloadRange(dlCtx, fileID, startByte, endByte)
+	cancel()
+
+	if err == nil && len(raw) > 0 {
+		latMs := time.Since(t0).Milliseconds()
+		if latMs < 1 {
+			latMs = 1
+		}
+		s.lastCloudLatencyMs.Store(latMs)
+		s.cloudLatencySumMs.Add(latMs)
+		s.cloudFetchCount.Add(1)
+	}
+
+	var firstData []byte
+	var firstErr error
+	for i, bIdx := range blkIndices {
+		off := int64(i) * blkSize
+		var chunk []byte
+		var bErr error
+		if err != nil {
+			bErr = err
+		} else if off >= int64(len(raw)) {
+			bErr = io.ErrUnexpectedEOF
+		} else {
+			take := blkSize
+			if rem := int64(len(raw)) - off; rem < take {
+				take = rem
+			}
+			// Copia independente por bloco para que o LRU da RAM libere 1 MiB por vez sem reter o span inteiro
+			chunk = make([]byte, take)
+			copy(chunk, raw[off:off+take])
+			if skipDiskL2 {
+				s.cache.PutRAMOnly(fileID, bIdx, chunk)
+			} else {
+				s.cache.PutAsync(fileID, bIdx, chunk)
+			}
+		}
+		calls[i].data = chunk
+		calls[i].err = bErr
+		close(calls[i].done)
+		if i == 0 {
+			firstData = chunk
+			firstErr = bErr
+		}
+	}
+
+	s.inFlightMu.Lock()
+	for _, k := range keys {
+		delete(s.inFlight, k)
+	}
+	s.inFlightMu.Unlock()
+
+	if ctx.Err() != nil && firstErr != nil {
+		return nil, ctx.Err()
+	}
+	return firstData, firstErr
+}
+
+// scheduleReadAhead antecipa os próximos blocos em PARALELO agrupando blocos contíguos em spans
+// (2/4/8 MiB por chamada HTTP/2 conforme o perfil de hardware), reduzindo em até 87% o overhead de API.
+func (s *Server) scheduleReadAhead(reader CloudRangeReader, fileID string, startBlk int64, count int64, totalSize int64, skipDiskL2 bool) {
+	if s.cache == nil || reader == nil || totalSize <= 0 || count <= 0 {
+		return
+	}
+	sem := s.getPrefetchSem()
+	if sem == nil {
 		return
 	}
 	blkSize := s.cache.BlockSize()
-	for i := int64(0); i < count; i++ {
+	hp := s.hardwareProfile()
+	spanStep := hp.SpanFetchBlocks
+	if spanStep < 1 {
+		spanStep = 1
+	}
+
+	for i := int64(0); i < count; {
 		nextBlk := startBlk + i
 		if nextBlk*blkSize >= totalSize {
 			break
 		}
 		if s.cache.Has(fileID, nextBlk) {
+			i++
 			continue
 		}
-		// Não dispara se já está em voo
 		flightKey := fmt.Sprintf("%s:%d", fileID, nextBlk)
 		s.inFlightMu.Lock()
 		_, alreadyInFlight := s.inFlight[flightKey]
 		s.inFlightMu.Unlock()
 		if alreadyInFlight {
+			i++
 			continue
 		}
 
+		curSpan := spanStep
+		if rem := count - i; rem < curSpan {
+			curSpan = rem
+		}
 		select {
-		case s.prefetchSem <- struct{}{}:
-			go func(bIdx int64) {
-				defer func() { <-s.prefetchSem }()
+		case sem <- struct{}{}:
+			go func(bIdx, sp int64) {
+				defer func() { <-sem }()
 				if s.cache.Has(fileID, bIdx) {
 					return
 				}
-				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 				defer cancel()
-				if _, err := s.fetchBlock(ctx, reader, fileID, bIdx, totalSize); err == nil {
-					s.prefetchCount.Add(1)
+				if _, err := s.fetchBlockSpan(ctx, reader, fileID, bIdx, sp, totalSize, skipDiskL2, false); err == nil {
+					s.prefetchCount.Add(sp)
 				}
-			}(nextBlk)
+			}(nextBlk, curSpan)
 		default:
 			// Semáforo cheio — evita sobrecarga de memória/rede
 			return
 		}
+		i += curSpan
 	}
 }
 
 type cloudBlockReadSeeker struct {
-	ctx       context.Context
-	srv       *Server
-	reader    CloudRangeReader
-	fileID    string
-	totalSize int64
-	offset    int64
+	ctx        context.Context
+	srv        *Server
+	reader     CloudRangeReader
+	fileID     string
+	totalSize  int64
+	offset     int64
+	skipDiskL2 bool
 
 	// Cache local do bloco ativo no reader: evita 32 leituras do cache para cada bloco de 1 MiB
 	curBlkIdx      int64
@@ -633,6 +990,7 @@ type cloudBlockReadSeeker struct {
 	curBlkData     []byte
 	lastFetchedBlk int64
 	hasLastFetched bool
+	seqStreak      int
 }
 
 func (rs *cloudBlockReadSeeker) Read(p []byte) (int, error) {
@@ -648,7 +1006,7 @@ func (rs *cloudBlockReadSeeker) Read(p []byte) (int, error) {
 		blockData = rs.curBlkData
 	} else {
 		var err error
-		blockData, err = rs.srv.fetchBlock(rs.ctx, rs.reader, rs.fileID, blkIdx, rs.totalSize)
+		blockData, err = rs.srv.fetchBlock(rs.ctx, rs.reader, rs.fileID, blkIdx, rs.totalSize, rs.skipDiskL2, true)
 		if err != nil {
 			return 0, err
 		}
@@ -656,9 +1014,20 @@ func (rs *cloudBlockReadSeeker) Read(p []byte) (int, error) {
 		rs.curBlkData = blockData
 		rs.curBlkValid = true
 
-		// Detecta padrão sequencial (ou bloco inicial) para pré-carregar próximos blocos sem stall
+		// Read-ahead adaptativo dimensionado pelo perfil de hardware (ultra_low 2->6 MiB,
+		// mid_gamer 4c/8GB 3->10 MiB, high_gamer 6c/16GB 4->16 MiB, enthusiast 6->24 MiB).
 		if rs.hasLastFetched && blkIdx == rs.lastFetchedBlk+1 {
-			rs.srv.scheduleReadAhead(rs.reader, rs.fileID, blkIdx+1, 2, rs.totalSize)
+			rs.seqStreak++
+			hp := rs.srv.hardwareProfile()
+			ahead := hp.ReadAheadInit
+			if rs.seqStreak >= 4 {
+				ahead = hp.ReadAheadMax
+			} else if rs.seqStreak >= 2 {
+				ahead = hp.ReadAheadMid
+			}
+			rs.srv.scheduleReadAhead(rs.reader, rs.fileID, blkIdx+1, ahead, rs.totalSize, rs.skipDiskL2)
+		} else {
+			rs.seqStreak = 0
 		}
 		rs.lastFetchedBlk = blkIdx
 		rs.hasLastFetched = true
@@ -737,7 +1106,7 @@ func (s *Server) PrefetchHeader(ctx context.Context, fileID string, knownSize in
 		wg.Add(1)
 		go func(slot int, idx int64) {
 			defer wg.Done()
-			data, fErr := s.fetchBlock(ctx, reader, fileID, idx, totalSize)
+			data, fErr := s.fetchBlock(ctx, reader, fileID, idx, totalSize, false, true)
 			results[slot] = blkRes{n: int64(len(data)), err: fErr}
 		}(i, bIdx)
 	}
@@ -772,15 +1141,10 @@ func (s *Server) resolveCloudMeta(ctx context.Context, reader CloudRangeReader, 
 	}
 	s.metaMu.RUnlock()
 
-	if synced, sErr := s.store.GetSyncedFiles(folderID); sErr == nil {
-		for _, rec := range synced {
-			if rec.RemoteFileID == fileID && rec.LocalSize > 0 {
-				totalSize = rec.LocalSize
-				if t, pErr := time.Parse(time.RFC3339Nano, rec.RemoteModTime); pErr == nil {
-					modTime = t
-				}
-				break
-			}
+	if idx, iErr := s.getCloudIndex(folderID); iErr == nil {
+		if rec, ok := idx.byFileID[fileID]; ok && rec.LocalSize > 0 {
+			totalSize = rec.LocalSize
+			modTime = parseSyncedModTime(rec)
 		}
 	}
 	if totalSize <= 0 {
@@ -812,7 +1176,54 @@ func (s *Server) resolveCloudMeta(ctx context.Context, reader CloudRangeReader, 
 	return totalSize, name, modTime, nil
 }
 
-func (s *Server) serveCloudFile(w http.ResponseWriter, r *http.Request, folderID, fileID, name string) {
+func parseHTTPRangeBounds(rangeHeader string, totalSize int64) (start int64, end int64, hasRange bool) {
+	if totalSize <= 0 {
+		return 0, -1, false
+	}
+	rh := strings.TrimSpace(rangeHeader)
+	if !strings.HasPrefix(rh, "bytes=") {
+		return 0, totalSize - 1, false
+	}
+	spec := strings.TrimPrefix(rh, "bytes=")
+	if comma := strings.IndexByte(spec, ','); comma >= 0 {
+		spec = spec[:comma]
+	}
+	dash := strings.IndexByte(spec, '-')
+	if dash < 0 {
+		return 0, totalSize - 1, false
+	}
+	left := strings.TrimSpace(spec[:dash])
+	right := strings.TrimSpace(spec[dash+1:])
+	if left == "" {
+		// Suffix range: bytes=-524288 (últimos N bytes, típico de TOC/footer ZIP/IMG/VPK)
+		suf, err := strconv.ParseInt(right, 10, 64)
+		if err != nil || suf <= 0 {
+			return 0, totalSize - 1, false
+		}
+		start = totalSize - suf
+		if start < 0 {
+			start = 0
+		}
+		return start, totalSize - 1, true
+	}
+	st, err := strconv.ParseInt(left, 10, 64)
+	if err != nil || st < 0 {
+		return 0, totalSize - 1, false
+	}
+	if right == "" {
+		return st, totalSize - 1, true
+	}
+	en, err := strconv.ParseInt(right, 10, 64)
+	if err != nil || en < st {
+		return st, totalSize - 1, true
+	}
+	if en >= totalSize {
+		en = totalSize - 1
+	}
+	return st, en, true
+}
+
+func (s *Server) serveCloudFile(w http.ResponseWriter, r *http.Request, folderID, fileID, name string, skipDiskL2 bool) {
 	if s.cloudSource == nil {
 		http.Error(w, "streaming na nuvem indisponível", http.StatusServiceUnavailable)
 		return
@@ -836,6 +1247,53 @@ func (s *Server) serveCloudFile(w http.ResponseWriter, r *http.Request, folderID
 		s.rangeRequests.Add(1)
 	}
 
+	// Batch Parallel Range Prefetch + validação prévia do bloco inicial:
+	// 1) Se o cliente (ex.: rclone FUSE em tela de loading) pediu um Range multi-bloco (ex.: 4-32 MiB),
+	//    dispara EM PARALELO via HTTP/2 os próximos blocos daquela requisição (até RangeBatchMaxBlocks)
+	//    enquanto busca o bloco inicial — cortando drasticamente telas de loading!
+	// 2) Valida o bloco inicial antes de chamar http.ServeContent, retornando HTTP 403/502 limpo
+	//    em caso de bloqueio/erro em vez de 206 com 0 bytes (IncompleteRead).
+	if r.Method == http.MethodGet && totalSize > 0 && s.cache != nil {
+		startOff, endOff, _ := parseHTTPRangeBounds(r.Header.Get("Range"), totalSize)
+		if startOff < totalSize {
+			blkSize := s.cache.BlockSize()
+			initBlk := startOff / blkSize
+			endBlk := endOff / blkSize
+			hp := s.hardwareProfile()
+			initSpan := int64(1)
+			if endBlk > initBlk {
+				wantTotal := endBlk - initBlk + 1
+				maxBatch := int64(hp.RangeBatchMaxBlocks)
+				if maxBatch < 2 {
+					maxBatch = 2
+				}
+				if wantTotal > maxBatch {
+					wantTotal = maxBatch
+				}
+				// Primeiro span coalescido (2/4/8 MiB em 1 única chamada HTTP/2!)
+				initSpan = hp.SpanFetchBlocks
+				if initSpan < 1 {
+					initSpan = 1
+				}
+				if initSpan > wantTotal {
+					initSpan = wantTotal
+				}
+				// Spans restantes da mesma requisição Range baixam em PARALELO simultaneamente!
+				if remBlocks := wantTotal - initSpan; remBlocks > 0 {
+					s.scheduleReadAhead(reader, fileID, initBlk+initSpan, remBlocks, totalSize, skipDiskL2)
+				}
+			}
+			if _, fErr := s.fetchBlockSpan(r.Context(), reader, fileID, initBlk, initSpan, totalSize, skipDiskL2, true); fErr != nil {
+				if errors.Is(fErr, drive.ErrInsufficientAccess) {
+					http.Error(w, "arquivo bloqueado ou sem permissão de leitura no Google Drive: "+fErr.Error(), http.StatusForbidden)
+				} else {
+					http.Error(w, "falha ao ler bloco da nuvem: "+fErr.Error(), http.StatusBadGateway)
+				}
+				return
+			}
+		}
+	}
+
 	w.Header().Set("Accept-Ranges", "bytes")
 	w.Header().Set("Cache-Control", "private, max-age=30")
 	if ct := mime.TypeByExtension(strings.ToLower(filepath.Ext(name))); ct != "" {
@@ -845,11 +1303,12 @@ func (s *Server) serveCloudFile(w http.ResponseWriter, r *http.Request, folderID
 	}
 
 	rs := &cloudBlockReadSeeker{
-		ctx:       r.Context(),
-		srv:       s,
-		reader:    reader,
-		fileID:    fileID,
-		totalSize: totalSize,
+		ctx:        r.Context(),
+		srv:        s,
+		reader:     reader,
+		fileID:     fileID,
+		totalSize:  totalSize,
+		skipDiskL2: skipDiskL2,
 	}
 	cw := &countingResponseWriter{ResponseWriter: w, counter: &s.bytesServed}
 	http.ServeContent(cw, r, name, modTime, rs)
@@ -875,7 +1334,7 @@ func (s *Server) handleCloudStream(w http.ResponseWriter, r *http.Request) {
 			name = path.Base(unesc)
 		}
 	}
-	s.serveCloudFile(w, r, folderID, fileID, name)
+	s.serveCloudFile(w, r, folderID, fileID, name, false)
 }
 
 // --- WebDAV somente leitura (RFC 4918) ---
@@ -977,73 +1436,35 @@ func parseSyncedModTime(rec db.SyncedFileRecord) time.Time {
 	return time.Now()
 }
 
-func appendVirtualCloudDAVEntries(ms *davMultistatus, folderID, cleanSub string, synced map[string]db.SyncedFileRecord, seen map[string]bool) {
-	if len(synced) == 0 {
+func appendVirtualCloudDAVEntriesIndexed(ms *davMultistatus, folderID, cleanSub string, idx *folderCloudIndex, seen map[string]bool) {
+	if idx == nil {
 		return
 	}
-	prefix := ""
-	if cleanSub != "" {
-		prefix = cleanSub + "/"
-	}
-	virtualDirs := make(map[string]time.Time)
-	virtualFiles := make(map[string]db.SyncedFileRecord)
-
-	for relKey, rec := range synced {
-		if rec.RemoteFileID == "" || rec.DeletedOnRemote {
+	for _, name := range idx.dirSubdirs[cleanSub] {
+		if seen[name] {
 			continue
 		}
-		normKey := strings.Trim(path.Clean("/"+filepath.ToSlash(relKey)), "/")
-		if normKey == "" {
-			continue
-		}
-		if prefix != "" && !strings.HasPrefix(normKey, prefix) {
-			continue
-		}
-		rest := strings.TrimPrefix(normKey, prefix)
-		if rest == "" {
-			continue
-		}
-		if idx := strings.Index(rest, "/"); idx >= 0 {
-			dirName := rest[:idx]
-			if dirName == "" || dirName == config.ControlDirName || dirName == config.QuarantineDirName || seen[dirName] {
-				continue
-			}
-			mt := parseSyncedModTime(rec)
-			if prev, ok := virtualDirs[dirName]; !ok || mt.After(prev) {
-				virtualDirs[dirName] = mt
-			}
-		} else {
-			fileName := rest
-			if fileName == config.ControlDirName || fileName == config.QuarantineDirName || strings.HasSuffix(fileName, ".drivesync.part") || seen[fileName] {
-				continue
-			}
-			virtualFiles[fileName] = rec
-		}
-	}
-
-	dirNames := make([]string, 0, len(virtualDirs))
-	for name := range virtualDirs {
-		dirNames = append(dirNames, name)
-	}
-	sort.Strings(dirNames)
-	for _, name := range dirNames {
 		childRel := name
 		if cleanSub != "" {
 			childRel = cleanSub + "/" + name
 		}
-		ms.Responses = append(ms.Responses, makeDAVDirResponse(escapeDAVPath("dav", folderID, childRel)+"/", name, virtualDirs[name]))
+		mt := idx.dirModTime[childRel]
+		if mt.IsZero() {
+			mt = time.Now()
+		}
+		ms.Responses = append(ms.Responses, makeDAVDirResponse(escapeDAVPath("dav", folderID, childRel)+"/", name, mt))
 	}
-
-	fileNames := make([]string, 0, len(virtualFiles))
-	for name := range virtualFiles {
-		fileNames = append(fileNames, name)
-	}
-	sort.Strings(fileNames)
-	for _, name := range fileNames {
-		rec := virtualFiles[name]
+	for _, name := range idx.dirFiles[cleanSub] {
+		if seen[name] {
+			continue
+		}
 		childRel := name
 		if cleanSub != "" {
 			childRel = cleanSub + "/" + name
+		}
+		rec, ok := idx.byPath[childRel]
+		if !ok {
+			continue
 		}
 		ms.Responses = append(ms.Responses, makeDAVFileResponse(escapeDAVPath("dav", folderID, childRel), name, rec.LocalSize, parseSyncedModTime(rec)))
 	}
@@ -1088,12 +1509,20 @@ func (s *Server) handleWebDAV(w http.ResponseWriter, r *http.Request) {
 			s.serveLocalFile(w, r, absPath)
 			return
 		}
-		// Fallback transparente para streaming sob demanda direto do Google Drive!
+		// Fallback transparente O(1) para streaming sob demanda direto do Google Drive!
+		// Passa skipDiskL2=true porque o rclone VFS (--vfs-cache-mode full) já persiste no disco,
+		// eliminando dupla escrita em SSD/eMMC durante telas de loading.
 		decodedRel, _ := url.PathUnescape(relPath)
 		cleanRel := strings.Trim(path.Clean("/"+filepath.ToSlash(decodedRel)), "/")
-		if synced, sErr := s.store.GetSyncedFiles(folder.ID); sErr == nil {
-			if rec, ok := synced[cleanRel]; ok && rec.RemoteFileID != "" && !rec.DeletedOnRemote {
-				s.serveCloudFile(w, r, folder.ID, rec.RemoteFileID, path.Base(cleanRel))
+		if idx, iErr := s.getCloudIndex(folder.ID); iErr == nil {
+			if rec, ok := idx.byPath[cleanRel]; ok && rec.RemoteFileID != "" && !rec.DeletedOnRemote {
+				if r.Method == http.MethodGet {
+					s.lastDemandUnixNano.Store(time.Now().UnixNano())
+					if s.accessTraces != nil {
+						s.accessTraces.RecordAccess(folder.ID, cleanRel)
+					}
+				}
+				s.serveCloudFile(w, r, folder.ID, rec.RemoteFileID, path.Base(cleanRel), true)
 				return
 			}
 		}
@@ -1132,7 +1561,7 @@ func (s *Server) handleWebDAV(w http.ResponseWriter, r *http.Request) {
 		if len(parts) == 2 {
 			sub = parts[1]
 		}
-		folder, err := s.store.GetFolder(folderID)
+		folder, err := s.getFolderCached(folderID)
 		if err != nil {
 			http.NotFound(w, r)
 			return
@@ -1151,37 +1580,23 @@ func (s *Server) handleWebDAV(w http.ResponseWriter, r *http.Request) {
 			cleanSub = strings.Trim(filepath.ToSlash(relFromRoot), "/")
 		}
 
-		synced, _ := s.store.GetSyncedFiles(folder.ID)
+		cloudIdx, _ := s.getCloudIndex(folder.ID)
 		info, err := os.Stat(targetAbs)
 		if err != nil {
-			// Fallback WebDAV para arquivos ou subpastas virtuais presentes apenas no Google Drive (synced_files)
-			if cleanSub != "" {
-				if rec, ok := synced[cleanSub]; ok && rec.RemoteFileID != "" && !rec.DeletedOnRemote {
+			// Fallback WebDAV O(1)/O(filhos) para arquivos ou subpastas virtuais presentes apenas no Google Drive
+			if cloudIdx != nil && cleanSub != "" {
+				if rec, ok := cloudIdx.byPath[cleanSub]; ok && rec.RemoteFileID != "" && !rec.DeletedOnRemote {
 					href := escapeDAVPath("dav", folder.ID, cleanSub)
 					ms.Responses = append(ms.Responses, makeDAVFileResponse(href, path.Base(cleanSub), rec.LocalSize, parseSyncedModTime(rec)))
 					writeDAVXML(w, ms)
 					return
 				}
 			}
-			prefix := ""
-			if cleanSub != "" {
-				prefix = cleanSub + "/"
+			latestMod, hasVirtualDir := time.Time{}, false
+			if cloudIdx != nil {
+				latestMod, hasVirtualDir = cloudIdx.dirModTime[cleanSub]
 			}
-			hasVirtualChildren := false
-			latestMod := time.Time{}
-			for relKey, rec := range synced {
-				if rec.RemoteFileID == "" || rec.DeletedOnRemote {
-					continue
-				}
-				normKey := strings.Trim(path.Clean("/"+filepath.ToSlash(relKey)), "/")
-				if prefix == "" || strings.HasPrefix(normKey, prefix) {
-					hasVirtualChildren = true
-					if mt := parseSyncedModTime(rec); mt.After(latestMod) {
-						latestMod = mt
-					}
-				}
-			}
-			if !hasVirtualChildren {
+			if !hasVirtualDir {
 				http.NotFound(w, r)
 				return
 			}
@@ -1192,7 +1607,7 @@ func (s *Server) handleWebDAV(w http.ResponseWriter, r *http.Request) {
 			}
 			ms.Responses = append(ms.Responses, makeDAVDirResponse(dirHref, dirDisplay, latestMod))
 			if depth != "0" {
-				appendVirtualCloudDAVEntries(&ms, folder.ID, cleanSub, synced, map[string]bool{})
+				appendVirtualCloudDAVEntriesIndexed(&ms, folder.ID, cleanSub, cloudIdx, map[string]bool{})
 			}
 			writeDAVXML(w, ms)
 			return
@@ -1235,7 +1650,7 @@ func (s *Server) handleWebDAV(w http.ResponseWriter, r *http.Request) {
 					ms.Responses = append(ms.Responses, makeDAVFileResponse(escapeDAVPath("dav", folder.ID, childRel), name, eInfo.Size(), eInfo.ModTime()))
 				}
 			}
-			appendVirtualCloudDAVEntries(&ms, folder.ID, cleanSub, synced, seen)
+			appendVirtualCloudDAVEntriesIndexed(&ms, folder.ID, cleanSub, cloudIdx, seen)
 		}
 		writeDAVXML(w, ms)
 		return
@@ -1385,6 +1800,17 @@ func classifyStreamFile(relPath, name, ext string) string {
 			return "game_iso"
 		}
 		return "other"
+	}
+	// Dentro de Biblioteca/PS3/ com jogos extraídos em pasta JB (PS3_GAME/USRDIR/EBOOT.BIN para RPCS3),
+	// apenas o EBOOT.BIN principal aparece na Biblioteca de Jogos (evita listar centenas de .bin/.img internos).
+	if folderHintFromPath(relPath) == "ps3" {
+		lowRel := "/" + strings.ToLower(filepath.ToSlash(strings.TrimSpace(relPath)))
+		if strings.Contains(lowRel, "/ps3_game/") || strings.Contains(lowRel, "/ps3_update/") {
+			if strings.HasSuffix(lowRel, "/ps3_game/usrdir/eboot.bin") {
+				return "game_iso"
+			}
+			return "other"
+		}
 	}
 	if lowExt == ".exe" {
 		if isIgnoredWindowsHelperExe(relPath, name) {

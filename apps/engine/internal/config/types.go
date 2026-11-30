@@ -575,6 +575,10 @@ type StreamStatus struct {
 	AvgCloudLatencyMs  int64             `json:"avgCloudLatencyMs,omitempty"`
 	LastCloudLatencyMs int64             `json:"lastCloudLatencyMs,omitempty"`
 	ActiveStreams      int               `json:"activeStreams"`
+	HardwareTier       string            `json:"hardwareTier,omitempty"`
+	CPUCores           int               `json:"cpuCores,omitempty"`
+	TotalRAMMB         int64             `json:"totalRamMb,omitempty"`
+	RangeBatchMax      int               `json:"rangeBatchMax,omitempty"`
 	MountCommands      map[string]string `json:"mountCommands,omitempty"`
 }
 

@@ -980,14 +980,14 @@ func ApplyMemoryProfile(profile string) string {
 	norm := NormalizeMemoryProfile(profile)
 	switch norm {
 	case "balanced":
-		debug.SetMemoryLimit(96 << 20)
-		debug.SetGCPercent(50)
+		debug.SetMemoryLimit(384 << 20)
+		debug.SetGCPercent(100)
 	case "performance":
-		debug.SetMemoryLimit(160 << 20)
-		debug.SetGCPercent(80)
+		debug.SetMemoryLimit(768 << 20)
+		debug.SetGCPercent(120)
 	default:
-		debug.SetMemoryLimit(48 << 20)
-		debug.SetGCPercent(30)
+		debug.SetMemoryLimit(112 << 20)
+		debug.SetGCPercent(60)
 	}
 	debug.FreeOSMemory()
 	return norm
