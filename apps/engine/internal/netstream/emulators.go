@@ -618,6 +618,9 @@ func LaunchEmulatorWithSaveDir(emulatorID, target, saveDir string) error {
 	if target == "" || strings.ContainsRune(target, '\x00') {
 		return errors.New("arquivo ou URL alvo inválido")
 	}
+	if strings.HasPrefix(target, "-") {
+		return errors.New("caminho alvo inválido (não pode iniciar com '-')")
+	}
 
 	var spec *emulatorSpec
 	for i := range knownEmulators {
@@ -692,7 +695,7 @@ func LaunchEmulatorWithSaveDir(emulatorID, target, saveDir string) error {
 		}
 	}
 	cmd := exec.Command(launchBin, launchArgs...)
-	cmd.Env = emulatorLaunchEnv(binPath, os.Environ())
+	cmd.Env = applyGPUHybridEnv(emulatorLaunchEnv(binPath, os.Environ()), DetectGPUCapabilities())
 	if id == "wine" && !isHTTP {
 		// Jogos de PC precisam do diretório de trabalho na pasta do .exe para localizar DLLs e assets (inclusive via FUSE 100% nuvem)
 		gameDir := filepath.Dir(target)
@@ -744,12 +747,39 @@ func prepareWineEnv(wineBin, gameDir string, baseEnv []string) []string {
 	return prepareWineEnvForTarget(wineBin, "", gameDir, baseEnv)
 }
 
-// prepareWineEnvForTarget garante um WINEPREFIX dedicado e íntegro (com suporte 32-bit/WoW64 quando disponível),
-// ajusta automaticamente o backend gráfico conforme a arquitetura do executável (PE32 32-bit vs PE32+ 64-bit)
-// e injeta overrides automáticos (n,b) para DLLs de wrappers/mods presentes na pasta do jogo (ex.: dinput8.dll).
-func prepareWineEnvForTarget(wineBin, targetExe, gameDir string, baseEnv []string) []string {
+// applyGPUHybridEnv ativa automaticamente a GPU dedicada (NVIDIA PRIME / AMD DRI_PRIME)
+// em notebooks híbridos no Linux para emuladores e Wine.
+func applyGPUHybridEnv(baseEnv []string, gpu GPUCapabilities) []string {
+	if runtime.GOOS != "linux" || !gpu.IsHybridGPU || !gpu.HasDedicatedGPU {
+		return baseEnv
+	}
 	env := make([]string, len(baseEnv))
 	copy(env, baseEnv)
+	switch gpu.DedicatedVendor {
+	case "nvidia":
+		if getEnvValue(env, "__NV_PRIME_RENDER_OFFLOAD") == "" {
+			env = setEnvValue(env, "__NV_PRIME_RENDER_OFFLOAD", "1")
+		}
+		if getEnvValue(env, "__GLX_VENDOR_LIBRARY_NAME") == "" {
+			env = setEnvValue(env, "__GLX_VENDOR_LIBRARY_NAME", "nvidia")
+		}
+		if getEnvValue(env, "__VK_LAYER_NV_optimus") == "" {
+			env = setEnvValue(env, "__VK_LAYER_NV_optimus", "NVIDIA_only")
+		}
+	case "amd":
+		if getEnvValue(env, "DRI_PRIME") == "" {
+			env = setEnvValue(env, "DRI_PRIME", "1")
+		}
+	}
+	return env
+}
+
+// prepareWineEnvForTarget garante um WINEPREFIX dedicado e íntegro (com suporte 32-bit/WoW64 quando disponível),
+// ajusta automaticamente o backend gráfico conforme a GPU real (Vulkan vs OpenGL, PRIME híbrido, Fsync do kernel)
+// e arquitetura do executável (PE32 32-bit vs PE32+ 64-bit), além de overrides (n,b) para DLLs locais.
+func prepareWineEnvForTarget(wineBin, targetExe, gameDir string, baseEnv []string) []string {
+	gpu := DetectGPUCapabilities()
+	env := applyGPUHybridEnv(baseEnv, gpu)
 
 	if runtime.GOOS == "windows" {
 		return env
@@ -770,46 +800,49 @@ func prepareWineEnvForTarget(wineBin, targetExe, gameDir string, baseEnv []strin
 		ensureHealthyWinePrefix(wineBin, prefix, env)
 	}
 
-	// Otimizações de desempenho e estabilidade no Wine:
-	// - WINEDEBUG=-all elimina milhares de logs fixme: por segundo (+10-20% CPU em Unity/D3D11).
-	// - FNA3D_FORCE_DRIVER=OpenGL evita crash 32-bit de espaço virtual Vulkan em jogos XNA/FNA (Celeste, etc.).
-	// - Para executáveis 32-bit (PE32): WINE_D3D_CONFIG=renderer=gl + mesa_glthread=true (evita OOM virtual 2 GB no Vulkan).
-	// - Para executáveis 64-bit (PE32+, ex.: Silksong, Hollow Knight, Dead Cells, jogos DX11 modernos):
-	//   mantém o backend padrão Vulkan/DX11 do WineD3D (máxima estabilidade e compatibilidade com Unity 6 / D3D11!).
+	// Otimizações de desempenho e estabilidade no Wine adaptadas à GPU e kernel reais:
 	if getEnvValue(env, "WINEDEBUG") == "" {
 		env = setEnvValue(env, "WINEDEBUG", "-all")
 	}
 	if getEnvValue(env, "FNA3D_FORCE_DRIVER") == "" {
 		env = setEnvValue(env, "FNA3D_FORCE_DRIVER", "OpenGL")
 	}
+	useOpenGLFallback := !gpu.HasVulkan || gpu.IsSoftwareRenderer || gpu.RecommendedWineD3D == "gl"
 	if runtime.GOOS == "linux" {
 		if getEnvValue(env, "WINEESYNC") == "" {
 			env = setEnvValue(env, "WINEESYNC", "1")
 		}
-		if getEnvValue(env, "WINEFSYNC") == "" {
+		// Só habilita Fsync se o kernel realmente suporta futex_waitv (Linux 5.16+)
+		if gpu.SupportsFsync && getEnvValue(env, "WINEFSYNC") == "" {
 			env = setEnvValue(env, "WINEFSYNC", "1")
 		}
 		if getEnvValue(env, "STAGING_SHARED_MEMORY") == "" {
 			env = setEnvValue(env, "STAGING_SHARED_MEMORY", "1")
 		}
-		// Reduz input lag de VSync FIFO no Vulkan (evita fila de 33-50 ms sem rasgar frames)
-		if getEnvValue(env, "MESA_VK_WSI_PRESENT_MODE") == "" {
-			env = setEnvValue(env, "MESA_VK_WSI_PRESENT_MODE", "mailbox")
-		}
-		// Cache de shaders persistente de 2 GiB evita recompilação lenta em loadings e micro-stutters
+		// Cache de shaders persistente de 2 GiB isolado por fabricante de GPU
 		if getEnvValue(env, "MESA_SHADER_CACHE_MAX_SIZE") == "" {
 			env = setEnvValue(env, "MESA_SHADER_CACHE_MAX_SIZE", "2G")
 		}
 		if getEnvValue(env, "MESA_SHADER_CACHE_DIR") == "" {
 			if home, hErr := os.UserHomeDir(); hErr == nil && home != "" {
-				shaderDir := filepath.Join(home, ".cache", "drivesync", "shaders")
+				vendorDir := gpu.PrimaryVendor
+				if vendorDir == "" {
+					vendorDir = "default"
+				}
+				shaderDir := filepath.Join(home, ".cache", "drivesync", "shaders", vendorDir)
 				if os.MkdirAll(shaderDir, 0o755) == nil {
 					env = setEnvValue(env, "MESA_SHADER_CACHE_DIR", shaderDir)
 				}
 			}
 		}
-		if getEnvValue(env, "DXVK_STATE_CACHE") == "" {
-			env = setEnvValue(env, "DXVK_STATE_CACHE", "1")
+		if !useOpenGLFallback {
+			// Vulkan suportado: reduz input lag de VSync FIFO e habilita cache de estado DXVK
+			if getEnvValue(env, "MESA_VK_WSI_PRESENT_MODE") == "" {
+				env = setEnvValue(env, "MESA_VK_WSI_PRESENT_MODE", "mailbox")
+			}
+			if getEnvValue(env, "DXVK_STATE_CACHE") == "" {
+				env = setEnvValue(env, "DXVK_STATE_CACHE", "1")
+			}
 		}
 		// Baixa latência de áudio/input no PipeWire e PulseAudio
 		if getEnvValue(env, "PIPEWIRE_LATENCY") == "" {
@@ -822,16 +855,17 @@ func prepareWineEnvForTarget(wineBin, targetExe, gameDir string, baseEnv []strin
 			env = setEnvValue(env, "SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS", "0")
 		}
 	}
-	if targetExe != "" && isPE32Executable(targetExe) {
+	if useOpenGLFallback || (targetExe != "" && isPE32Executable(targetExe)) {
 		if getEnvValue(env, "WINE_D3D_CONFIG") == "" {
 			env = setEnvValue(env, "WINE_D3D_CONFIG", "renderer=gl")
 		}
-		// Em PCs de 8-16 GB RAM, libera até 4 GB virtuais para jogos 32-bit (Fallout 3/NV, Oblivion, Skyrim, GTA IV)
-		if getEnvValue(env, "WINE_LARGE_ADDRESS_AWARE") == "" {
-			env = setEnvValue(env, "WINE_LARGE_ADDRESS_AWARE", "1")
-		}
 		if runtime.GOOS == "linux" && getEnvValue(env, "mesa_glthread") == "" {
 			env = setEnvValue(env, "mesa_glthread", "true")
+		}
+	}
+	if targetExe != "" && isPE32Executable(targetExe) {
+		if getEnvValue(env, "WINE_LARGE_ADDRESS_AWARE") == "" {
+			env = setEnvValue(env, "WINE_LARGE_ADDRESS_AWARE", "1")
 		}
 	}
 

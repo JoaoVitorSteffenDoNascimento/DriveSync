@@ -143,6 +143,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/github/connect", s.withAuth(s.handleGitHubConnect))
 	mux.HandleFunc("/api/github/disconnect", s.withAuth(s.handleGitHubDisconnect))
 	mux.HandleFunc("/api/github/repos", s.withAuth(s.handleGitHubRepos))
+	mux.HandleFunc("/api/hardware/profile", s.withAuth(s.handleHardwareProfile))
+	mux.HandleFunc("/api/games/metadata", s.withAuth(s.handleGameMetadata))
 	s.registerExtendedRoutes(mux)
 	s.registerWebUIRoutes(mux)
 	return mux
@@ -152,6 +154,8 @@ func (s *Server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Cache-Control", "no-store")
 		if s.token != "" {
 			got := r.Header.Get("X-DriveSync-Token")
@@ -2088,4 +2092,30 @@ func folderHasMatchingRemoteFiles(rootDir string, remoteEntries []drive.RemoteEn
 		return nil
 	})
 	return matched
+}
+
+func (s *Server) handleHardwareProfile(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeErr(w, http.StatusMethodNotAllowed, "método não suportado")
+		return
+	}
+	cfg, _ := s.store.GetSettings()
+	snap := netstream.DetectSystemHardware(cfg.MemoryProfile)
+	writeJSON(w, http.StatusOK, snap)
+}
+
+func (s *Server) handleGameMetadata(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeErr(w, http.StatusMethodNotAllowed, "método não suportado")
+		return
+	}
+	title := strings.TrimSpace(r.URL.Query().Get("title"))
+	platform := strings.TrimSpace(r.URL.Query().Get("platform"))
+	refresh := r.URL.Query().Get("refresh") == "1" || strings.EqualFold(r.URL.Query().Get("refresh"), "true")
+	if title == "" {
+		writeErr(w, http.StatusBadRequest, "parâmetro title obrigatório")
+		return
+	}
+	meta := netstream.GetGameMetadata(r.Context(), title, platform, refresh)
+	writeJSON(w, http.StatusOK, meta)
 }

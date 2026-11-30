@@ -1179,3 +1179,43 @@ func TestSpanCoalescingReducesCloudRequestsAndAccessTraceLearnsBootOrder(t *test
 		t.Fatalf("esperava internal.bin de PS3_GAME oculto como other, obtido %q", cat)
 	}
 }
+
+func TestHardwareProbeAndGameCompatibility(t *testing.T) {
+	hw := DetectSystemHardware("auto")
+	if hw.CPU.Cores <= 0 || hw.GPU.RecommendedBackend == "" || hw.GPU.Summary == "" {
+		t.Fatalf("detecção de hardware incompleta: %+v", hw)
+	}
+
+	// Cenário 1: PC de entrada (2c / 4 GB / Intel integrada sem AVX2) tentando rodar PS3 (RPCS3)
+	lowPC := SystemHardwareSnapshot{
+		Profile: SelectHardwareProfile(2, 4096, "auto"),
+		CPU:     CPUFeatures{Model: "Intel Celeron N4020", Cores: 2, HasAVX2: false},
+		GPU:     GPUCapabilities{PrimaryVendor: "intel", PrimaryName: "Intel UHD 600", HasVulkan: true, VulkanMajorMinor: 1.2, HasOpenGL: true, RecommendedBackend: "opengl"},
+	}
+	ps3Meta := GameMetadata{Title: "Demon's Souls", Platform: "PlayStation 3"}
+	applyPlatformBaseline(&ps3Meta)
+	compatLow := EvaluateGameCompatibility(ps3Meta, lowPC)
+	if compatLow.Tier != "incompatible" && compatLow.Tier != "heavy" {
+		t.Fatalf("esperava alerta heavy/incompatible para PS3 em Celeron 2c/4GB, obtido %+v", compatLow)
+	}
+
+	// Cenário 2: PC Gamer (6c / 16 GB / AVX2 / NVIDIA dedicada híbrida com Vulkan 1.3)
+	gamerPC := SystemHardwareSnapshot{
+		Profile: SelectHardwareProfile(6, 16384, "auto"),
+		CPU:     CPUFeatures{Model: "Ryzen 5 5600H", Cores: 6, HasAVX: true, HasAVX2: true},
+		GPU: GPUCapabilities{
+			PrimaryVendor: "intel", PrimaryName: "Intel UHD",
+			HasDedicatedGPU: true, DedicatedVendor: "nvidia", DedicatedName: "NVIDIA RTX 3060",
+			IsHybridGPU: true, HasVulkan: true, VulkanMajorMinor: 1.3, RecommendedBackend: "vulkan",
+		},
+	}
+	compatHigh := EvaluateGameCompatibility(ps3Meta, gamerPC)
+	if compatHigh.Tier != "optimal" || compatHigh.RecommendedBackend != "Vulkan (PRIME NVIDIA)" {
+		t.Fatalf("esperava optimal + Vulkan (PRIME NVIDIA) em notebook gamer híbrido, obtido %+v", compatHigh)
+	}
+
+	// Cenário 3: Segurança contra argument injection em LaunchEmulatorWithSaveDir
+	if err := LaunchEmulatorWithSaveDir("wine", "--evil-flag", ""); err == nil {
+		t.Fatal("esperava bloqueio de target iniciando com '-'")
+	}
+}

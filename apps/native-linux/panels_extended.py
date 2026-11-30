@@ -720,10 +720,185 @@ def render_games_panel(win: Any, box: Gtk.Box) -> None:
     _select_subtab(win._games_subtab if win._games_subtab in ("library", "gamer") else "library")
 
 
+def _open_game_details_dialog(
+    win: Any,
+    title: str,
+    plat: str,
+    item: dict[str, Any],
+    on_play: Callable[[dict[str, Any]], None],
+    on_cover_updated: Callable[[], None],
+) -> None:
+    """Modal completo estilo Epic Games / GOG Galaxy / Heroic com capa HD, sinopse, requisitos e compatibilidade."""
+    dlg = Gtk.Dialog(
+        title=f"{title} — Detalhes & Compatibilidade",
+        transient_for=win,
+        flags=Gtk.DialogFlags.MODAL | Gtk.DialogFlags.DESTROY_WITH_PARENT,
+    )
+    dlg.set_default_size(680, 480)
+    content = dlg.get_content_area()
+    content.set_border_width(16)
+    content.set_spacing(14)
+
+    top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
+    cached_cover = _find_cached_or_local_cover(title, str(item.get("localPath") or ""))
+    pb = _load_pixbuf_cover(cached_cover) if cached_cover else _render_fallback_poster_pixbuf(title, plat)
+    cover_img = Gtk.Image.new_from_pixbuf(pb) if pb is not None else Gtk.Image()
+    cover_img.set_valign(Gtk.Align.START)
+    top_row.pack_start(cover_img, False, False, 0)
+
+    info_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    title_lbl = Gtk.Label(xalign=0)
+    title_lbl.set_markup(f"<span size='x-large' weight='bold'>{GLib.markup_escape_text(title)}</span>")
+    title_lbl.set_line_wrap(True)
+    info_col.pack_start(title_lbl, False, False, 0)
+
+    sub_lbl = Gtk.Label(label=f"{plat}  •  {format_bytes(item.get('sizeBytes'))}", xalign=0)
+    sub_lbl.get_style_context().add_class("muted")
+    info_col.pack_start(sub_lbl, False, False, 0)
+
+    compat_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    compat_box.get_style_context().add_class("panel-inset")
+    compat_lbl = Gtk.Label(label="Analisando requisitos e compatibilidade com a GPU/CPU deste PC...", xalign=0)
+    compat_lbl.set_line_wrap(True)
+    compat_box.pack_start(compat_lbl, False, False, 0)
+    info_col.pack_start(compat_box, False, False, 0)
+
+    summary_lbl = Gtk.Label(label="Carregando sinopse e requisitos oficiais...", xalign=0)
+    summary_lbl.set_line_wrap(True)
+    summary_lbl.set_max_width_chars(56)
+    info_col.pack_start(summary_lbl, False, False, 0)
+
+    req_lbl = Gtk.Label(label="", xalign=0)
+    req_lbl.get_style_context().add_class("muted")
+    req_lbl.set_line_wrap(True)
+    req_lbl.set_max_width_chars(56)
+    info_col.pack_start(req_lbl, False, False, 0)
+
+    top_row.pack_start(info_col, True, True, 0)
+
+    scroll = Gtk.ScrolledWindow()
+    scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    scroll.set_min_content_height(320)
+    scroll.add(top_row)
+    content.pack_start(scroll, True, True, 0)
+
+    btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    play_btn = make_icon_button("Jogar agora", "play", "#FFFFFF", 14, "btn-primary")
+    play_btn.connect("clicked", lambda _w: (dlg.destroy(), on_play(item)))
+    btn_row.pack_start(play_btn, False, False, 0)
+
+    refresh_btn = make_icon_button("Atualizar capa e requisitos", "refresh", win._icon_text, 13, "btn")
+    btn_row.pack_start(refresh_btn, False, False, 0)
+
+    close_btn = Gtk.Button(label="Fechar")
+    close_btn.get_style_context().add_class("btn")
+    close_btn.connect("clicked", lambda _w: dlg.destroy())
+    btn_row.pack_end(close_btn, False, False, 0)
+    content.pack_start(btn_row, False, False, 0)
+
+    def _apply_meta(meta: dict[str, Any]) -> None:
+        if not dlg.get_visible():
+            return
+        dev = str(meta.get("developer") or "").strip()
+        rel = str(meta.get("releaseDate") or "").strip()
+        genres = meta.get("genres") or []
+        parts = [plat, format_bytes(item.get("sizeBytes"))]
+        if dev:
+            parts.append(dev)
+        if rel:
+            parts.append(rel)
+        if genres:
+            parts.append(", ".join(str(g) for g in genres[:3]))
+        sub_lbl.set_text("  •  ".join(parts))
+
+        comp = meta.get("compatibility") or {}
+        c_label = str(comp.get("label") or "Compatível")
+        c_reason = str(comp.get("reason") or "")
+        c_backend = str(comp.get("recommendedBackend") or "Automático")
+        tier = str(comp.get("tier") or "optimal")
+        color = "#10B981" if tier == "optimal" else ("#3B82F6" if tier == "playable" else ("#F59E0B" if tier == "heavy" else "#EF4444"))
+        compat_lbl.set_markup(
+            f"<span foreground='{color}' weight='bold'>{GLib.markup_escape_text(c_label)}</span>"
+            f"  •  Backend automático: <b>{GLib.markup_escape_text(c_backend)}</b>\n"
+            f"<span size='small'>{GLib.markup_escape_text(c_reason)}</span>"
+        )
+
+        summ = str(meta.get("summary") or "").strip()
+        summary_lbl.set_text(summ if summ else "Jogo pronto para rodar direto pela nuvem com overlay gravável de saves.")
+
+        min_txt = str(meta.get("minRequirementsText") or "").strip()
+        rec_txt = str(meta.get("recRequirementsText") or "").strip()
+        lines = []
+        if min_txt:
+            lines.append(f"Requisitos mínimos: {min_txt}")
+        if rec_txt:
+            lines.append(f"Recomendados: {rec_txt}")
+        req_lbl.set_text("\n\n".join(lines))
+
+        cov_local = str(meta.get("coverLocalPath") or "").strip()
+        if cov_local and Path(cov_local).is_file():
+            npb = _load_pixbuf_cover(Path(cov_local))
+            if npb is not None:
+                cover_img.set_from_pixbuf(npb)
+
+    def _fetch(force: bool = False) -> None:
+        win._run_bg(
+            lambda: win.client.get_game_metadata(title, plat, refresh=force),
+            lambda m: (_apply_meta(m), on_cover_updated() if force else None),
+            lambda err: compat_lbl.set_text(f"Não foi possível consultar a API de jogos agora ({err})."),
+        )
+
+    refresh_btn.connect("clicked", lambda _w: _fetch(force=True))
+    dlg.show_all()
+    _fetch(force=False)
+
+
 def _render_games_grid_subtab(win: Any, box: Gtk.Box) -> Callable[[], None]:
-    """Grade de capas clicáveis estilo Netflix / Epic Games com filtro por console e 1-clique 100% nuvem."""
+    """Grade de capas clicáveis estilo Netflix / Epic Games / Heroic com diagnóstico GPU/CPU e 1-clique 100% nuvem."""
     if not hasattr(win, "_games_platform_filter"):
         win._games_platform_filter = "all"
+
+    # Barra de hardware detectado (GPU, Vulkan/OpenGL, CPU, AVX2, RAM, perfil)
+    hw_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    hw_bar.get_style_context().add_class("panel-inset")
+    hw_icon = make_icon("cpu", 15, win._icon_primary)
+    hw_bar.pack_start(hw_icon, False, False, 0)
+    hw_lbl = Gtk.Label(label="Detectando GPU (Vulkan/OpenGL), CPU e RAM deste computador...", xalign=0)
+    hw_lbl.get_style_context().add_class("muted")
+    hw_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+    hw_bar.pack_start(hw_lbl, True, True, 0)
+    box.pack_start(hw_bar, False, False, 0)
+
+    def _load_hw() -> None:
+        def _apply_hw(snap: dict[str, Any]) -> None:
+            if not hw_lbl.get_parent():
+                return
+            gpu = snap.get("gpu") or {}
+            cpu = snap.get("cpu") or {}
+            prof = snap.get("profile") or {}
+            summary = str(gpu.get("summary") or "").strip()
+            extras = []
+            if gpu.get("isHybridGpu") and gpu.get("dedicatedVendor"):
+                extras.append(f"PRIME {str(gpu.get('dedicatedVendor')).upper()}")
+            if cpu.get("hasAvx2"):
+                extras.append("AVX2")
+            if gpu.get("hasGameMode"):
+                extras.append("GameMode")
+            tier = str(prof.get("tier") or "").replace("_", " ").title()
+            if tier:
+                extras.append(f"Perfil {tier}")
+            txt = summary or "Hardware pronto"
+            if extras:
+                txt += "  •  " + " · ".join(extras)
+            hw_lbl.set_text(txt)
+
+        win._run_bg(
+            lambda: win.client.get_hardware_profile(),
+            _apply_hw,
+            lambda _err: hw_lbl.set_text("Hardware detectado automaticamente pelo motor local."),
+        )
+
+    _load_hw()
 
     toolbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     search_entry = Gtk.Entry()
@@ -936,10 +1111,21 @@ def _render_games_grid_subtab(win: Any, box: Gtk.Box) -> Callable[[], None]:
             poster_btn.connect("clicked", lambda _w, item_ref=it: _play_game(item_ref))
             card.pack_start(poster_btn, True, True, 0)
 
+            card_actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            b_det = make_icon_button("Detalhes", "info", win._icon_text, 12, "btn")
+            b_det.set_tooltip_text("Ver sinopse, requisitos mínimos e compatibilidade com este PC")
+            b_det.connect(
+                "clicked",
+                lambda _w, t_ref=title, p_ref=plat, item_ref=it: _open_game_details_dialog(
+                    win, t_ref, p_ref, item_ref, _play_game, _load_games
+                ),
+            )
+            card_actions.pack_start(b_det, True, True, 0)
             if is_both:
                 b_cloud = make_icon_button("Só Nuvem", "cloud", win._icon_text, 12, "btn")
                 b_cloud.connect("clicked", lambda _w, item_ref=it: _make_one_cloud_only(item_ref))
-                card.pack_start(b_cloud, False, False, 0)
+                card_actions.pack_start(b_cloud, True, True, 0)
+            card.pack_start(card_actions, False, False, 0)
 
             grid_box.add(card)
         grid_box.show_all()

@@ -535,6 +535,19 @@ class DaemonClient:
     def clear_stream_cache(self) -> dict[str, Any]:
         return self.request("/api/stream/cache/clear", method="POST")
 
+    def get_hardware_profile(self) -> dict[str, Any]:
+        res = self.request("/api/hardware/profile")
+        return res if isinstance(res, dict) else {}
+
+    def get_game_metadata(self, title: str, platform: str = "", refresh: bool = False) -> dict[str, Any]:
+        qs = urllib.parse.urlencode({
+            "title": title,
+            "platform": platform,
+            "refresh": "1" if refresh else "0",
+        })
+        res = self.request(f"/api/games/metadata?{qs}", timeout=20.0)
+        return res if isinstance(res, dict) else {}
+
     # --- Gamer Live, Perfis de Jogadores, Saves Isolados & Kit Pendrive ---
 
     def get_gamer_overview(self) -> dict[str, Any]:
