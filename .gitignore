@@ -20,12 +20,8 @@ apps/desktop/resources/bin/
 .impeccable/questions/
 .impeccable/review/
 .impeccable/surfaces/
-apps/mobile/android/.gradle/
-apps/mobile/android/build/
-apps/mobile/android/app/build/
-apps/mobile/android/local.properties
-*.apk
-*.aab
 *.db
 *.db-shm
 *.db-wal
+.vault.key
+*.dsvault
