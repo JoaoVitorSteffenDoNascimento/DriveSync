@@ -25,14 +25,14 @@ type gameAccessTraceFile struct {
 }
 
 type activeGameTrace struct {
-	folderID   string
-	gameDir    string // ex.: "Biblioteca/PC/Hollow Knight Silksong"
-	prefix     string // ex.: "Biblioteca/PC/Hollow Knight Silksong/"
-	tracePath  string
-	expiresAt  time.Time
-	seen       map[string]bool
-	files      []string
-	dirty      bool
+	folderID    string
+	gameDir     string // ex.: "Biblioteca/PC/Hollow Knight Silksong"
+	prefix      string // ex.: "Biblioteca/PC/Hollow Knight Silksong/"
+	tracePath   string
+	expiresAt   time.Time
+	seen        map[string]bool
+	files       []string
+	dirty       bool
 	lastFlushed time.Time
 }
 

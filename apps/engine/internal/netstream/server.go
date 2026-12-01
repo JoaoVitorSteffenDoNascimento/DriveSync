@@ -172,18 +172,18 @@ func NewServer(store *db.Store, dataDir string, cloudSource func(ctx context.Con
 		slots = 8
 	}
 	return &Server{
-		store:       store,
-		dataDir:     dataDir,
-		cache:       bc,
-		cloudSource: cloudSource,
-		shares:      make(map[string]shareEntry),
-		inFlight:    make(map[string]*inflightBlock),
+		store:        store,
+		dataDir:      dataDir,
+		cache:        bc,
+		cloudSource:  cloudSource,
+		shares:       make(map[string]shareEntry),
+		inFlight:     make(map[string]*inflightBlock),
 		hwProfile:    hp,
 		prefetchSem:  make(chan struct{}, slots),
 		accessTraces: newAccessTraceManager(dataDir),
 		metaCache:    make(map[string]cachedFileMeta),
-		folderCache: make(map[string]cachedFolderEntry),
-		cloudIdx:    make(map[string]*folderCloudIndex),
+		folderCache:  make(map[string]cachedFolderEntry),
+		cloudIdx:     make(map[string]*folderCloudIndex),
 	}, nil
 }
 

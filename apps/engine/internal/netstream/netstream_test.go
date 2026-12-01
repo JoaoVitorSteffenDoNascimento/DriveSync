@@ -615,12 +615,12 @@ func TestPCWindowsWineCloudOnlyFolderAndFilter(t *testing.T) {
 		t.Fatal(err)
 	}
 	filesToCreate := map[string][]byte{
-		"Biblioteca/PC/MeuJogo/MeuJogo.exe":               exeBytes,
-		"Biblioteca/PC/MeuJogo/assets.pak":                pakBytes,
-		"Biblioteca/PC/MeuJogo/stage01.bin":               []byte("STAGE-BIN-DATA"),
-		"Biblioteca/PC/MeuJogo/intro.wmv":                 []byte("CUTSCENE-WMV"),
-		"Biblioteca/PC/MeuJogo/unins000.exe":              []byte("MZ-unins"),
-		"Biblioteca/PC/MeuJogo/UnityCrashHandler64.exe":   []byte("MZ-crash"),
+		"Biblioteca/PC/MeuJogo/MeuJogo.exe":                exeBytes,
+		"Biblioteca/PC/MeuJogo/assets.pak":                 pakBytes,
+		"Biblioteca/PC/MeuJogo/stage01.bin":                []byte("STAGE-BIN-DATA"),
+		"Biblioteca/PC/MeuJogo/intro.wmv":                  []byte("CUTSCENE-WMV"),
+		"Biblioteca/PC/MeuJogo/unins000.exe":               []byte("MZ-unins"),
+		"Biblioteca/PC/MeuJogo/UnityCrashHandler64.exe":    []byte("MZ-crash"),
 		"Biblioteca/PC/MeuJogo/_CommonRedist/vcredist.exe": []byte("MZ-vcred"),
 	}
 	for rel, content := range filesToCreate {

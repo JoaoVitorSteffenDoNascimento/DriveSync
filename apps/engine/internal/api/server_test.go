@@ -70,7 +70,7 @@ func (a *apiMockDrive) DownloadFile(context.Context, string, string, int64, driv
 func (a *apiMockDrive) UploadFile(context.Context, string, string, string, string, string, string, string, int64, drive.ProgressFunc) (drive.RemoteEntry, error) {
 	return drive.RemoteEntry{}, nil
 }
-func (a *apiMockDrive) TrashFile(context.Context, string) error                          { return nil }
+func (a *apiMockDrive) TrashFile(context.Context, string) error                        { return nil }
 func (a *apiMockDrive) WriteControlJSON(context.Context, string, string, []byte) error { return nil }
 func (a *apiMockDrive) ListControlJSONs(context.Context, string) (map[string][]byte, error) {
 	return nil, nil

@@ -968,18 +968,18 @@ func detectLocalWineDLLOverrides(gameDir string) string {
 		return ""
 	}
 	knownWrappers := map[string]string{
-		"dinput.dll":     "dinput",
-		"dinput8.dll":    "dinput8",
-		"d3d8.dll":       "d3d8",
-		"d3d9.dll":       "d3d9",
-		"ddraw.dll":      "ddraw",
-		"dsound.dll":     "dsound",
-		"dxgi.dll":       "dxgi",
-		"version.dll":    "version",
-		"winhttp.dll":    "winhttp",
-		"winmm.dll":      "winmm",
-		"xinput1_3.dll":  "xinput1_3",
-		"xinput1_4.dll":  "xinput1_4",
+		"dinput.dll":      "dinput",
+		"dinput8.dll":     "dinput8",
+		"d3d8.dll":        "d3d8",
+		"d3d9.dll":        "d3d9",
+		"ddraw.dll":       "ddraw",
+		"dsound.dll":      "dsound",
+		"dxgi.dll":        "dxgi",
+		"version.dll":     "version",
+		"winhttp.dll":     "winhttp",
+		"winmm.dll":       "winmm",
+		"xinput1_3.dll":   "xinput1_3",
+		"xinput1_4.dll":   "xinput1_4",
 		"xinput9_1_0.dll": "xinput9_1_0",
 	}
 	found := []string{}

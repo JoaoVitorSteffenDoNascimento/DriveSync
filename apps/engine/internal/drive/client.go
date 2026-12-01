@@ -42,7 +42,7 @@ type cachedDirEntry struct {
 type GoogleDriveClient struct {
 	httpClient      *http.Client
 	baseTransport   *http.Transport
-	streamClient    *http.Client   // transporte HTTP/2 dedicado para DownloadRange (zero Head-of-Line Blocking com uploads)
+	streamClient    *http.Client // transporte HTTP/2 dedicado para DownloadRange (zero Head-of-Line Blocking com uploads)
 	streamTransport *http.Transport
 	apiBaseURL      string
 	uploadURL       string
@@ -1322,17 +1322,17 @@ func driveFileToEntry(f driveFile) RemoteEntry {
 		parentID = f.Parents[0]
 	}
 	return RemoteEntry{
-		ID:           f.ID,
-		Name:         f.Name,
-		ParentID:     parentID,
-		MimeType:     f.MimeType,
-		Size:         sz,
-		MD5:          strings.ToLower(f.MD5Checksum),
-		ModTime:      modT,
-		AuthorEmail:  authorEmail,
-		AuthorName:   authorName,
-		CanEdit:      f.Capabilities.CanEdit,
-		CanTrash:     f.Capabilities.CanTrash,
+		ID:          f.ID,
+		Name:        f.Name,
+		ParentID:    parentID,
+		MimeType:    f.MimeType,
+		Size:        sz,
+		MD5:         strings.ToLower(f.MD5Checksum),
+		ModTime:     modT,
+		AuthorEmail: authorEmail,
+		AuthorName:  authorName,
+		CanEdit:     f.Capabilities.CanEdit,
+		CanTrash:    f.Capabilities.CanTrash,
 	}
 }
 

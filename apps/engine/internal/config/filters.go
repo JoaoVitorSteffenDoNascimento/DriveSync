@@ -14,31 +14,31 @@ const (
 )
 
 var defaultIgnoredDirs = map[string]struct{}{
-	"node_modules":        {},
-	".git":                {},
-	"venv":                {},
-	".venv":               {},
-	"__pycache__":         {},
-	".pytest_cache":       {},
-	".mypy_cache":         {},
-	".ruff_cache":         {},
-	"dist":                {},
-	"build":               {},
-	"target":              {},
-	".next":               {},
-	".nuxt":               {},
-	".turbo":              {},
-	".parcel-cache":       {},
-	".image-build":        {},
-	".addon-cache":        {},
-	"cache":               {},
-	"code cache":          {},
-	"gpucache":            {},
-	"cacheddata":          {},
-	"cachedextensionvsixs": {},
-	"service worker":               {},
-	ControlDirName:                 {},
-	".drivesync-quarentena":        {},
+	"node_modules":          {},
+	".git":                  {},
+	"venv":                  {},
+	".venv":                 {},
+	"__pycache__":           {},
+	".pytest_cache":         {},
+	".mypy_cache":           {},
+	".ruff_cache":           {},
+	"dist":                  {},
+	"build":                 {},
+	"target":                {},
+	".next":                 {},
+	".nuxt":                 {},
+	".turbo":                {},
+	".parcel-cache":         {},
+	".image-build":          {},
+	".addon-cache":          {},
+	"cache":                 {},
+	"code cache":            {},
+	"gpucache":              {},
+	"cacheddata":            {},
+	"cachedextensionvsixs":  {},
+	"service worker":        {},
+	ControlDirName:          {},
+	".drivesync-quarentena": {},
 }
 
 var defaultIgnoredGlobs = []string{
@@ -101,8 +101,8 @@ type ignoreRule struct {
 
 // IgnoreMatcher avalia padrões estilo .gitignore definidos em .drivesyncignore.
 type IgnoreMatcher struct {
-	rules   []ignoreRule
-	hasNeg  bool
+	rules  []ignoreRule
+	hasNeg bool
 }
 
 // LoadFolderIgnoreRules lê e interpreta <rootDir>/.drivesyncignore (retorna nil se inexistente).
