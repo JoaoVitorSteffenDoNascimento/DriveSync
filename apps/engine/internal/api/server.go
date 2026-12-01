@@ -4,11 +4,13 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"mime"
 	"net/http"
 	"net/url"
 	"os"
@@ -50,6 +52,9 @@ type Server struct {
 
 	wsMu    sync.Mutex
 	wsConns map[*websocket.Conn]struct{}
+
+	bridgeMu     sync.Mutex
+	bridgeNonces map[string]time.Time
 }
 
 func (s *Server) SetDriveFactory(fn func(context.Context) (drive.API, error)) {
@@ -88,14 +93,15 @@ func NewServer(
 	onDriveReconnect func(),
 ) *Server {
 	return &Server{
-		token:     token,
-		store:     store,
-		auth:      auth,
-		syncer:    sy,
-		watcher:   fw,
-		refresh:   onDriveReconnect,
-		startedAt: time.Now(),
-		wsConns:   make(map[*websocket.Conn]struct{}),
+		token:        token,
+		store:        store,
+		auth:         auth,
+		syncer:       sy,
+		watcher:      fw,
+		refresh:      onDriveReconnect,
+		startedAt:    time.Now(),
+		wsConns:      make(map[*websocket.Conn]struct{}),
+		bridgeNonces: make(map[string]time.Time),
 	}
 }
 
@@ -119,10 +125,52 @@ func (s *Server) Broadcast(eventType string, payload any) {
 	}
 }
 
+func (s *Server) issueBridgeNonce() string {
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return ""
+	}
+	nonce := hex.EncodeToString(raw[:])
+	now := time.Now()
+	s.bridgeMu.Lock()
+	if s.bridgeNonces == nil {
+		s.bridgeNonces = make(map[string]time.Time)
+	}
+	for k, exp := range s.bridgeNonces {
+		if now.After(exp) {
+			delete(s.bridgeNonces, k)
+		}
+	}
+	if len(s.bridgeNonces) >= 64 {
+		s.bridgeNonces = make(map[string]time.Time)
+	}
+	s.bridgeNonces[nonce] = now.Add(30 * time.Second)
+	s.bridgeMu.Unlock()
+	return nonce
+}
+
+func (s *Server) consumeBridgeNonce(nonce string) bool {
+	nonce = strings.TrimSpace(nonce)
+	if nonce == "" {
+		return false
+	}
+	now := time.Now()
+	s.bridgeMu.Lock()
+	defer s.bridgeMu.Unlock()
+	if s.bridgeNonces == nil {
+		return false
+	}
+	exp, ok := s.bridgeNonces[nonce]
+	if ok {
+		delete(s.bridgeNonces, nonce)
+	}
+	return ok && !now.After(exp)
+}
+
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", s.handleHealth)
-	mux.HandleFunc("/ws", s.withAuth(s.handleWS))
+	mux.HandleFunc("/ws", s.withWSAuth(s.handleWS))
 	mux.HandleFunc("/api/snapshot", s.withAuth(s.handleSnapshot))
 	mux.HandleFunc("/api/auth/oauth/client", s.withAuth(s.handleOAuthClient))
 	mux.HandleFunc("/api/auth/oauth/google-json", s.withAuth(s.handleOAuthGoogleJSON))
@@ -150,13 +198,75 @@ func (s *Server) Handler() http.Handler {
 	return mux
 }
 
+func setSecurityHeaders(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("X-Frame-Options", "DENY")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Cache-Control", "no-store")
+}
+
+func isAllowedHTTPOrigin(origin string) bool {
+	trimmed := strings.TrimSpace(origin)
+	if trimmed == "" || trimmed == "null" {
+		return false
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	host := strings.ToLower(u.Hostname())
+	if scheme == "file" {
+		return true
+	}
+	if (scheme == "http" || scheme == "https") && (host == "localhost" || host == "127.0.0.1") {
+		return true
+	}
+	return false
+}
+
 func (s *Server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("X-Frame-Options", "DENY")
-		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Cache-Control", "no-store")
+		setSecurityHeaders(w)
+		if strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site") {
+			writeErr(w, http.StatusForbidden, "requisição cross-site bloqueada")
+			return
+		}
+		if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" && !isAllowedHTTPOrigin(origin) {
+			writeErr(w, http.StatusForbidden, "origem HTTP não permitida")
+			return
+		}
+		if s.token != "" {
+			got := r.Header.Get("X-DriveSync-Token")
+			if subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) != 1 {
+				writeErr(w, http.StatusUnauthorized, "token inválido")
+				return
+			}
+		}
+		if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch || r.Method == http.MethodDelete {
+			if ct := strings.TrimSpace(r.Header.Get("Content-Type")); ct != "" {
+				mediaType, _, err := mime.ParseMediaType(ct)
+				if err != nil || strings.ToLower(mediaType) != "application/json" {
+					writeErr(w, http.StatusUnsupportedMediaType, "Content-Type deve ser application/json")
+					return
+				}
+			}
+			if r.Body != nil {
+				r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
+			}
+		}
+		next(w, r)
+	}
+}
+
+func (s *Server) withWSAuth(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		setSecurityHeaders(w)
+		if strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site") {
+			writeErr(w, http.StatusForbidden, "conexão cross-site bloqueada")
+			return
+		}
 		if s.token != "" {
 			got := r.Header.Get("X-DriveSync-Token")
 			if got == "" {
@@ -167,17 +277,17 @@ func (s *Server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 				return
 			}
 		}
-		if r.Body != nil && (r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch) {
-			r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
-		}
 		next(w, r)
 	}
 }
 
 func isAllowedWSOrigin(origin string) bool {
 	trimmed := strings.TrimSpace(origin)
-	if trimmed == "" || trimmed == "null" {
+	if trimmed == "" {
 		return true
+	}
+	if trimmed == "null" {
+		return false
 	}
 	u, err := url.Parse(trimmed)
 	if err != nil {

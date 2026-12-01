@@ -367,7 +367,6 @@ func TestSyncDiscoveredSmartFolderResolution(t *testing.T) {
 func TestIsAllowedWSOriginStrictHostCheck(t *testing.T) {
 	allowed := []string{
 		"",
-		"null",
 		"file://",
 		"http://localhost:5173",
 		"http://127.0.0.1:47831",
@@ -381,6 +380,7 @@ func TestIsAllowedWSOriginStrictHostCheck(t *testing.T) {
 	}
 
 	denied := []string{
+		"null",
 		"http://localhost.evil.com",
 		"https://127.0.0.1.attacker.test",
 		"https://evil.com",

@@ -24,6 +24,22 @@ func (s *Server) registerWebUIRoutes(mux *http.ServeMux) {
 	fileServer := http.FileServer(http.FS(sub))
 
 	mux.HandleFunc("/drivesync-bridge.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+		w.Header().Set("Cache-Control", "no-store")
+		if sfs := strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")); sfs != "" && !strings.EqualFold(sfs, "same-origin") {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		if orig := strings.TrimSpace(r.Header.Get("Origin")); orig != "" && !isAllowedHTTPOrigin(orig) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		if !s.consumeBridgeNonce(r.URL.Query().Get("nonce")) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+
 		tokJSON, _ := json.Marshal(s.token)
 		platJSON, _ := json.Marshal(runtime.GOOS)
 		archJSON, _ := json.Marshal(runtime.GOARCH)
@@ -51,7 +67,7 @@ func (s *Server) registerWebUIRoutes(mux *http.ServeMux) {
   window.driveSyncDesktop = {
     getDaemonConnection: async function(){
       var origin = window.location.origin;
-      var ws = origin.replace(/^http/i, 'ws') + '/ws';
+      var ws = origin.replace(/^http/i, 'ws') + '/ws' + (tok ? ('?token=' + encodeURIComponent(tok)) : '');
       return { baseUrl: origin, wsUrl: ws, token: tok };
     },
     selectLocalFolder: async function(){ return window.prompt('Informe o caminho completo da pasta local:') || null; },
@@ -70,7 +86,6 @@ func (s *Server) registerWebUIRoutes(mux *http.ServeMux) {
   };
 })();`
 		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write([]byte(js))
 	})
 
@@ -93,8 +108,12 @@ func (s *Server) registerWebUIRoutes(mux *http.ServeMux) {
 			http.Error(w, "interface web indisponível", http.StatusNotFound)
 			return
 		}
-		html := strings.Replace(string(raw), "<script type=\"module\"", "<script src=\"/drivesync-bridge.js\"></script>\n    <script type=\"module\"", 1)
+		nonce := s.issueBridgeNonce()
+		html := strings.Replace(string(raw), "<script type=\"module\"", "<script src=\"/drivesync-bridge.js?nonce="+nonce+"\"></script>\n    <script type=\"module\"", 1)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write([]byte(html))
 	})

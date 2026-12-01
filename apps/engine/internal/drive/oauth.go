@@ -58,19 +58,7 @@ func NewAuthManager(store *db.Store, dataDir string) *AuthManager {
 }
 
 func (a *AuthManager) loadOrCreateMasterKey() ([]byte, error) {
-	keyPath := filepath.Join(a.dataDir, ".vault.key")
-	raw, err := os.ReadFile(keyPath)
-	if err == nil && len(raw) == 32 {
-		return raw, nil
-	}
-	key := make([]byte, 32)
-	if _, err := rand.Read(key); err != nil {
-		return nil, err
-	}
-	if err := os.WriteFile(keyPath, key, 0o600); err != nil {
-		return nil, err
-	}
-	return key, nil
+	return config.LoadOrCreateMasterKey(a.dataDir)
 }
 
 func (a *AuthManager) seal(plain []byte) ([]byte, error) {

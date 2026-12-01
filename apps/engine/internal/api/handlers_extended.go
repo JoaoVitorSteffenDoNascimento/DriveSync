@@ -3,7 +3,9 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -438,6 +440,103 @@ func (s *Server) handleStreamEmulators(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, netstream.DetectEmulators(baseURL, davURL))
 }
 
+func evalPathWithAncestors(rawPath string) (string, error) {
+	cleaned := filepath.Clean(strings.TrimSpace(rawPath))
+	if cleaned == "" || cleaned == "." || strings.ContainsRune(rawPath, '\x00') {
+		return "", errors.New("caminho inválido")
+	}
+	abs, err := filepath.Abs(cleaned)
+	if err != nil {
+		return "", err
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		return resolved, nil
+	}
+	cur := abs
+	var tail []string
+	for {
+		parent := filepath.Dir(cur)
+		base := filepath.Base(cur)
+		if parent == cur {
+			break
+		}
+		tail = append([]string{base}, tail...)
+		cur = parent
+		if resolvedParent, err := filepath.EvalSymlinks(cur); err == nil {
+			parts := append([]string{resolvedParent}, tail...)
+			return filepath.Join(parts...), nil
+		}
+	}
+	return abs, nil
+}
+
+func isWithinRoot(rootReal, targetReal string) bool {
+	rel, err := filepath.Rel(rootReal, targetReal)
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+}
+
+func (s *Server) authorizedLocalRoots() []string {
+	var rawRoots []string
+	if s.store != nil {
+		if folders, err := s.store.ListFolders(); err == nil {
+			for _, f := range folders {
+				if p := strings.TrimSpace(f.LocalPath); p != "" {
+					rawRoots = append(rawRoots, p)
+				}
+			}
+		}
+	}
+	if s.gamer != nil {
+		if ov, err := s.gamer.GetOverview(); err == nil && ov.Initialized {
+			if p := strings.TrimSpace(ov.LibraryPath); p != "" {
+				rawRoots = append(rawRoots, p)
+			}
+			for _, prof := range ov.Profiles {
+				if p := strings.TrimSpace(prof.SavePath); p != "" {
+					rawRoots = append(rawRoots, p)
+				}
+			}
+		}
+	}
+	if strings.TrimSpace(s.dbPath) != "" {
+		rawRoots = append(rawRoots, filepath.Join(filepath.Dir(s.dbPath), "cloud-drive"))
+	}
+
+	seen := make(map[string]struct{}, len(rawRoots))
+	out := make([]string, 0, len(rawRoots))
+	for _, r := range rawRoots {
+		resolved, err := evalPathWithAncestors(r)
+		if err != nil || resolved == "" {
+			continue
+		}
+		if _, ok := seen[resolved]; !ok {
+			seen[resolved] = struct{}{}
+			out = append(out, resolved)
+		}
+	}
+	return out
+}
+
+func (s *Server) isPathWithinAuthorizedRoots(rawPath string) (string, error) {
+	targetReal, err := evalPathWithAncestors(rawPath)
+	if err != nil {
+		return "", err
+	}
+	roots := s.authorizedLocalRoots()
+	if len(roots) == 0 {
+		return "", errors.New("nenhuma pasta autorizada configurada")
+	}
+	for _, root := range roots {
+		if isWithinRoot(root, targetReal) {
+			return targetReal, nil
+		}
+	}
+	return "", errors.New("caminho fora das pastas autorizadas")
+}
+
 func (s *Server) handleStreamLaunch(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeErr(w, http.StatusMethodNotAllowed, "método não permitido")
@@ -451,7 +550,30 @@ func (s *Server) handleStreamLaunch(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "JSON inválido")
 		return
 	}
-	if err := netstream.LaunchEmulator(body.EmulatorID, body.Target); err != nil {
+	target := strings.TrimSpace(body.Target)
+	lowerTarget := strings.ToLower(target)
+	if strings.HasPrefix(lowerTarget, "http://") || strings.HasPrefix(lowerTarget, "https://") {
+		u, uErr := url.Parse(target)
+		if uErr != nil {
+			writeErr(w, http.StatusForbidden, "URL alvo inválida")
+			return
+		}
+		host := strings.ToLower(u.Hostname())
+		if host != "127.0.0.1" && host != "localhost" {
+			writeErr(w, http.StatusForbidden, "URL alvo deve apontar para o servidor local (localhost/127.0.0.1)")
+			return
+		}
+	} else {
+		if _, pErr := s.isPathWithinAuthorizedRoots(target); pErr != nil {
+			writeErr(w, http.StatusForbidden, pErr.Error())
+			return
+		}
+		if strings.EqualFold(strings.TrimSpace(body.EmulatorID), "native_pc") && !strings.EqualFold(filepath.Ext(target), ".exe") {
+			writeErr(w, http.StatusForbidden, "execução nativa exige arquivo .exe dentro de pasta autorizada")
+			return
+		}
+	}
+	if err := netstream.LaunchEmulator(body.EmulatorID, target); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -663,6 +785,16 @@ func (s *Server) handleVaultEncrypt(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "JSON inválido")
 		return
 	}
+	if _, err := s.isPathWithinAuthorizedRoots(body.SourcePath); err != nil {
+		writeErr(w, http.StatusForbidden, err.Error())
+		return
+	}
+	if strings.TrimSpace(body.DestPath) != "" {
+		if _, err := s.isPathWithinAuthorizedRoots(body.DestPath); err != nil {
+			writeErr(w, http.StatusForbidden, err.Error())
+			return
+		}
+	}
 	outPath, sizeBytes, err := tools.VaultEncryptFile(body.SourcePath, body.DestPath, body.Passphrase)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
@@ -687,6 +819,16 @@ func (s *Server) handleVaultDecrypt(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		writeErr(w, http.StatusBadRequest, "JSON inválido")
 		return
+	}
+	if _, err := s.isPathWithinAuthorizedRoots(body.SourcePath); err != nil {
+		writeErr(w, http.StatusForbidden, err.Error())
+		return
+	}
+	if strings.TrimSpace(body.DestPath) != "" {
+		if _, err := s.isPathWithinAuthorizedRoots(body.DestPath); err != nil {
+			writeErr(w, http.StatusForbidden, err.Error())
+			return
+		}
 	}
 	outPath, sizeBytes, err := tools.VaultDecryptFile(body.SourcePath, body.DestPath, body.Passphrase)
 	if err != nil {
