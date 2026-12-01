@@ -53,6 +53,7 @@ jobs:
           bash packaging/scripts/build-engine.sh current
           cd apps/desktop
           npx electron-builder --config electron-builder.yml --linux --publish never
+          npx electron-builder --config electron-builder.ifcloud.yml --linux --publish never
 
       - name: Upload Web UI dist
         uses: actions/upload-artifact@v4
@@ -69,6 +70,8 @@ jobs:
             apps/desktop/release/*.deb
             apps/desktop/release/*.rpm
             apps/desktop/release/*.pacman
+            apps/desktop/release-ifcloud/*.AppImage
+            apps/desktop/release-ifcloud/*.deb
 
   build-windows:
     name: Windows Installers & Portable (.exe, .msi)
@@ -108,6 +111,7 @@ jobs:
         run: |
           cd apps/desktop
           npx electron-builder --config electron-builder.yml --win --publish never
+          npx electron-builder --config electron-builder.ifcloud.yml --win --publish never
 
       - name: Upload Windows installers & portable
         uses: actions/upload-artifact@v4
@@ -116,6 +120,7 @@ jobs:
           path: |
             apps/desktop/release/*.exe
             apps/desktop/release/*.msi
+            apps/desktop/release-ifcloud/*.exe
 
   build-macos:
     name: macOS Installers (.dmg & .zip — Apple Silicon + Intel)
@@ -155,6 +160,7 @@ jobs:
         run: |
           cd apps/desktop
           npx electron-builder --config electron-builder.yml --mac --arm64 --x64 --publish never
+          npx electron-builder --config electron-builder.ifcloud.yml --mac --arm64 --x64 --publish never
 
       - name: Upload macOS installers
         uses: actions/upload-artifact@v4
@@ -163,6 +169,8 @@ jobs:
           path: |
             apps/desktop/release/*.dmg
             apps/desktop/release/*.zip
+            apps/desktop/release-ifcloud/*.dmg
+            apps/desktop/release-ifcloud/*.zip
 
   publish-release:
     name: Publicar GitHub Release
@@ -192,7 +200,9 @@ jobs:
       - name: Setup Go for IFCloud USB Kit
         uses: actions/setup-go@v5
         with:
-          go-version: '1.24'
+          go-version-file: apps/engine/go.mod
+          cache: true
+          cache-dependency-path: apps/engine/go.sum
 
       - name: Build IFCloud Plug & Play USB Kit (.zip)
         env:
