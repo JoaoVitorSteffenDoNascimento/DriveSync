@@ -27,6 +27,9 @@ npm run build
 # Typecheck TypeScript
 npm run typecheck
 
+# Verificação completa de padrões (versão + typecheck + gofmt + EOL LF + links docs + go vet)
+npm run lint
+
 # Testes TypeScript (shared + desktop)
 npm run test:shared && npm run test:desktop
 
@@ -54,11 +57,17 @@ npm test
 
 ---
 
-## 4. Regra de Honestidade Multiplataforma
+## 4. Regra de Honestidade Multiplataforma e Padronização
 Ao relatar resultados de portabilidade para **Linux, Windows e macOS**, separe sempre em:
 - **(a)** Validado por análise estática;
 - **(b)** Validado localmente via simulação/mock;
 - **(c)** Validado/Pendente em runner nativo de CI/CD.
+
+Padrões obrigatórios de estrutura e estilo (ver [docs/standards/CODING_STANDARDS.md](docs/standards/CODING_STANDARDS.md)):
+1. Executar `npm run lint` e `npm run format:check` antes de finalizar alterações; manter UTF-8 e `LF` conforme `.editorconfig` e `.gitattributes`.
+2. Centralizar novas variáveis de ambiente Go em `apps/engine/internal/config/env.go` (`config.Env*`) e documentá-las em `.env.example`; sanitizar segredos em logs com `config.RedactSecrets` sem alterar `DRIVESYNCD_READY port=%d` em `stdout`.
+3. Nunca renomear arquivos mudando apenas maiúsculas/minúsculas em 1 passo (`git mv A a.tmp && git mv a.tmp a`) para não corromper índices Git em Windows e macOS.
+4. Nunca fatiar arquivos monolíticos sem testes de caracterização nem remover arquivos sem comprovar zero referências globais; consultar a lista residual em [docs/testing/TECHNICAL_DEBT.md](docs/testing/TECHNICAL_DEBT.md).
 
 ---
 

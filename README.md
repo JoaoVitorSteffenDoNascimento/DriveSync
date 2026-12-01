@@ -96,8 +96,11 @@ Abra o **DriveSync**, conecte sua conta **Google Drive** (OAuth 2.0 loopback loc
 ## Testes
 
 ```bash
+# Verificação completa de padrões (versão + typecheck + gofmt + EOL LF + links docs + go vet)
+# Requer `npm run build` e webui/dist sincronizado
+npm run lint
+
 # Suíte multiplataforma (Linux, Windows e macOS — versão + shared + desktop + motor Go)
-# Requer `npm run build` prévio ou webui/dist sincronizado
 npm run test:cross-platform
 
 # Testes do motor Go com detector de corridas (Linux / macOS)
@@ -126,7 +129,9 @@ npm test
 - [Arquitetura C4 e Fluxos](docs/architecture/C4.md)
 - [Decisões Arquiteturais (ADRs)](docs/architecture/ADRs.md)
 - [Separação DriveSync vs. IFCloud](docs/architecture/product-split.md)
+- [Padrões de Código e DX](docs/standards/CODING_STANDARDS.md)
 - [Estratégia de Testes Multiplataforma](docs/testing/MULTIPLATFORM_QA.md)
+- [Registro de Dívida Técnica](docs/testing/TECHNICAL_DEBT.md)
 - [Arquitetura de Agentes](docs/agents/AGENT_ARCHITECTURE.md)
 - [Governança de Agentes do Repositório](AGENTS.md)
 - [Política de Privacidade](PRIVACY.md) | [Termos](TERMS.md) | [Changelog](CHANGELOG.md)

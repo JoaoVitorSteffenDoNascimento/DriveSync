@@ -5,8 +5,8 @@ Garantir qualidade de testes, cobertura de casos de borda e portabilidade honest
 
 ## Escopo Permitido
 - **Leitura:** todo o monorepo (inclusive `.github/workflows/`, `packaging/`, `tests/`).
-- **Execução:** `npm run version:check`, `npm run typecheck`, `npm test`, `npm run test:cross-platform`, `cd apps/engine && go vet ./... && go test -race -count=1 ./...` e cross-compile `GOOS/GOARCH`.
-- **Escrita (quando explicitamente autorizado):** arquivos `*_test.go`, `*.test.ts(x)`, `.github/workflows/ci.yml`, scripts de teste em `package.json` e `docs/testing/`.
+- **Execução:** `npm run version:check`, `npm run typecheck`, `npm run lint`, `npm test`, `npm run test:cross-platform`, `cd apps/engine && go vet ./... && go test -race -count=1 ./...` e cross-compile `GOOS/GOARCH`.
+- **Escrita (quando explicitamente autorizado):** arquivos `*_test.go`, `*.test.ts(x)`, `.github/workflows/ci.yml`, `packaging/scripts/check-standards.mjs`, scripts de teste em `package.json` e `docs/testing/`.
 
 ## Regras Invioláveis (Honestidade Multiplataforma)
 1. **Nunca** declarar que um comportamento foi validado nativamente em Windows ou macOS se os testes só rodaram em Linux.

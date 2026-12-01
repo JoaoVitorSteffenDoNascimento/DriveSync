@@ -49,18 +49,18 @@ Este documento registra a auditoria da suíte de testes existente e a estratégi
 - **Git bare local (`t.TempDir()`):** validar clone/push/pull e proteção de `.env`/`*.key` sem tocar no GitHub real.
 - **SQLite WAL & `fsnotify`:** testar migrações concorrentes, fila `pendingResync` e propagação de erros do watcher.
 
-### Camada 3 — Runners Nativos de CI/CD (GitHub Actions Matriz — Implementada no Lote 5)
+### Camada 3 — Runners Nativos de CI/CD (GitHub Actions Matriz — Implementada)
 - `npm run test:cross-platform` foi separado de `npm run test:legacy` (`package.json`) para rodar de forma portátil em Linux, Windows e macOS.
-- `.github/workflows/ci.yml` agora executa:
-  - **`test-matrix`** em `ubuntu-latest`, `windows-latest` e `macos-latest` (`fail-fast: false`), incluindo build `webui/dist`, `typecheck`, `test:shared`, `test:desktop`, `go vet`, `go test -race` (`ubuntu`/`macos`), `go test -count=1` (`windows`) e smoke check `--version` de `drivesyncd` e `ifcloudd`.
+- `.github/workflows/ci.yml` executa:
+  - **`test-matrix`** em `ubuntu-latest`, `windows-latest` e `macos-latest` (`fail-fast: false`), incluindo `npm run version:check`, build `webui/dist`, `npm run lint` (`check-standards.mjs` cobrindo `gofmt`, EOL LF no índice Git, links `/docs` e `go vet`), `typecheck`, `test:shared`, `test:desktop`, `go test -race` (`ubuntu`/`macos`), `go test -count=1` (`windows`) e smoke check `--version` de `drivesyncd` e `ifcloudd`.
   - **`linux-legacy-and-cross-compile`** em `ubuntu-latest`, cobrindo `test:legacy`, `py_compile apps/native-linux/*.py` e cross-compile dos 4 targets em `packaging/scripts/build-engine.sh all`.
-- **Estado atual:** validado localmente em Linux e por análise estática; execução real nos runners `windows-latest` e `macos-latest` aguarda o próximo push/PR para o GitHub Actions.
+- **Estado atual:** validado nos 3 sistemas operacionais da matriz no GitHub Actions (`ubuntu-latest`, `windows-latest` e `macos-latest` aprovados) após as correções de portabilidade em `internal/gamer/usbkit.go` e `internal/netstream/emulators.go`.
 - **Limitação explícita do CI padrão:** drivers `WinFsp`/`macFUSE` e GPUs dedicadas não acompanham runners padrão do GitHub Actions; montagem virtual completa no app IFCloud permanece dependente de VM/máquina física ou instalação dedicada de driver.
 
 ---
 
-## 4. Plano Priorizado de Testes (Execução no Lote 4 e Lote 5)
+## 4. Suítes Implementadas e Dívida Técnica Residual
 
-- **P0 (Crítico):** `internal/api/security_test.go` (`DT-01`, `RNF-005`), testes de conflito LWW sem sobrescrita + MD5 + `-race` em `syncer_test.go` (`DT-02`, `DT-06`), matriz `.github/workflows/ci.yml` + `test:cross-platform`.
-- **P1 (Alto):** `internal/config/portability_test.go` (regras Windows/NFC-NFD/case), `internal/db/store_test.go`, `internal/watcher/watcher_test.go`, testes de `.drivesyncignore` e controle de banda.
-- **P2 (Médio):** testes integrados com repo git bare em `github/manager_test.go`, testes nativos `os_native_test.go` em `netstream`, ajuste dos testes React para separação DriveSync vs. IFCloud e testes unitários de `apps/native-linux/daemon_client.py`.
+- **P0 (Crítico — Entregue):** `internal/api/security_test.go`, testes de conflito LWW sem sobrescrita + MD5 + `-race` em `integrity_ignore_test.go`, matriz `.github/workflows/ci.yml` + `test:cross-platform` + `npm run lint`.
+- **P1 (Alto — Entregue):** `internal/config/portability_test.go` (regras Windows/NFC-NFD/case), `internal/config/env_test.go` (`GetEnvTrimmed`/`RedactSecrets`), `internal/db/store_test.go`, `internal/watcher/watcher_test.go`, `internal/drive/throttle_test.go`.
+- **Dívida Técnica Residual:** arquivos monolíticos sem cobertura unitária, execução de `test_native_client.py` em Xvfb no CI e adoção futura de `log/slog`/linters opcionais estão documentados em [`TECHNICAL_DEBT.md`](TECHNICAL_DEBT.md).

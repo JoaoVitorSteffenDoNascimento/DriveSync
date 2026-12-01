@@ -9,7 +9,7 @@ Manter alinhados código real, `README.md`, `PRIVACY.md`, `.env.example` e docum
 
 ## Proteção Crítica de Escopo
 - **NÃO sobrescrever** os arquivos da landing page publicada no GitHub Pages na raiz de `docs/` (`docs/index.html`, `docs/app.js`, `docs/styles.css`, `docs/privacy.html`, `docs/terms.html`, `docs/404.html`, `docs/.nojekyll`) sem solicitação explícita de atualização do site.
-- Sempre executar `npm run version:check` após alterações documentais que toquem versões.
+- Sempre executar `npm run version:check`, `npm run check:docs` e `npm run lint` após alterações documentais ou de estrutura.
 
 ## Regras Anti-Alucinação
 1. **Proibido** citar `apps/mobile` ou `DriveSync-Android.apk` como componentes ativos (foram removidos do monorepo).

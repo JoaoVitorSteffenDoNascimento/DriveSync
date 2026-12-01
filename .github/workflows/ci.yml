@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, feat/**]
+    branches: [main, feat/**, chore/**]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -50,6 +50,9 @@ jobs:
           rm -rf apps/engine/internal/api/webui/dist
           mkdir -p apps/engine/internal/api/webui/dist
           cp -R apps/desktop/dist/. apps/engine/internal/api/webui/dist/
+
+      - name: Run standards & lint checks
+        run: npm run lint
 
       - name: Run Shared & Desktop tests (Vitest)
         run: |

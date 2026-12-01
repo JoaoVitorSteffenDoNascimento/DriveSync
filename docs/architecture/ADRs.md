@@ -55,11 +55,11 @@ Registro formal das decisões arquiteturais identificadas no código-fonte e con
 ---
 
 ## ADR-006 — Separação Arquitetural: DriveSync vs. IFCloud como Aplicativos Distintos
-- **Status:** Aprovado pelo mantenedor (implementação física no Lote 3)
+- **Status:** Aceito e Implementado
 - **Contexto:** O aplicativo unificado passou a iniciar por padrão no modo simplificado **IFCloud** (jogos na nuvem, 3 abas, sem login Google Drive, LAN `0.0.0.0:47832` sem PIN), ofuscando o propósito original do **DriveSync** (Google Drive + GitHub + VCS) e gerando conflitos de UX, segurança e documentação.
-- **Decisão:** Separar **DriveSync** (retornando ao padrão original Google Drive + GitHub) e **IFCloud** (aplicativo distinto voltado a jogos 100% na nuvem, NetStream, emuladores, perfis de saves e `IFCloud-USB-Kit`) em identidades, entrypoints e empacotamentos independentes.
+- **Decisão:** Separar **DriveSync** (retornando ao padrão original Google Drive + GitHub via `cmd/drivesyncd` e `electron-builder.yml`) e **IFCloud** (aplicativo distinto via `cmd/ifcloudd` e `electron-builder.ifcloud.yml` voltado a jogos 100% na nuvem, NetStream, emuladores, perfis de saves e `IFCloud-USB-Kit`) em identidades, entrypoints e empacotamentos independentes.
 - **Consequências Positivas:** UX clara para cada público; redução da superfície de ataque de rede no DriveSync; documentação e releases transparentes para cada app.
-- **Consequências Negativas:** Demanda ajuste nos scripts de build Electron, CLI/flags ou binários e no workflow de release (Lote 3).
+- **Consequências Negativas:** Demanda manutenção dupla nos arquivos de configuração de release (`release.yml`).
 - **Alternativas Consideradas:** Manter flag interna `edition=ifcloud` no mesmo app padrão (rejeitada pelo mantenedor).
 
 ---
@@ -71,3 +71,17 @@ Registro formal das decisões arquiteturais identificadas no código-fonte e con
 - **Consequências Positivas:** Preserva compatibilidade com fluxos existentes no Arch Linux e Waybar sem quebrar pipelines Windows e macOS.
 - **Consequências Negativas:** Não recebe novas funcionalidades nem cobertura multiplataforma.
 - **Alternativas Consideradas:** Remover os scripts legados imediatamente (risco de quebra para usuários atuais de `systemd`/`waybar`).
+
+---
+
+## ADR-008 — Padronização Estrutural, Trava Estática Multiplataforma e Governança DX
+- **Status:** Aceito e Implementado
+- **Contexto:** O repositório acumulava inconsistências de formatação (`gofmt`), ausência de `.editorconfig`/`.gitattributes`, 41 variáveis de ambiente espalhadas sem registro completo em `.env.example` e ausência de verificação automatizada de links internos em `/docs`.
+- **Decisão:** Adotar política conservadora de risco zero documentada em [`docs/standards/CODING_STANDARDS.md`](../standards/CODING_STANDARDS.md):
+  1. Travar UTF-8, LF e indentação via `.editorconfig` e `.gitattributes` (checado em CI via `git ls-files --eol` no índice Git).
+  2. Centralizar as chaves `Env*` e o sanitizador `RedactSecrets` em `apps/engine/internal/config/env.go`, sem alterar lógica de negócio nem o contrato de stdout `DRIVESYNCD_READY`.
+  3. Unificar validações portáteis em `packaging/scripts/check-standards.mjs` (`npm run lint`, `npm run format:check`, `npm run check:docs`) e aplicá-las nos 3 SOs do `.github/workflows/ci.yml`.
+  4. Manter `docs/` raiz preservado para o GitHub Pages, camada legada Linux nos caminhos originais e arquivos monolíticos sem cobertura unitária registrados em [`docs/testing/TECHNICAL_DEBT.md`](../testing/TECHNICAL_DEBT.md) para fatiamento apenas após testes de caracterização.
+- **Consequências Positivas:** Zero regressão comportamental, verificação padronizada idêntica em Linux/Windows/macOS e prevenção de links quebrados e CRLF acidental.
+- **Consequências Negativas:** Exige execução de `npm run build` / sincronia de `webui/dist` antes de rodar `npm run lint` (`go vet`).
+- **Alternativas Consideradas:** Reorganizar fisicamente todas as pastas (`docs/`, `scripts/`) e fatiar arquivos monolíticos de uma vez (rejeitada pelo alto risco de quebrar GitHub Pages, scripts systemd e UI sem testes).

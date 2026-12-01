@@ -173,20 +173,20 @@ Funcionalidade: Confiabilidade, Segurança e Portabilidade do DriveSync
 
 | ID | Módulo / Arquivo | Cenário BDD | Status Atual | Verificação |
 |---|---|---|---|---|
-| `RF-001` | `internal/drive/oauth.go` | — | Atendido | Unitário + Mock HTTP |
-| `RF-002` | `internal/api/server.go`, `internal/db/store.go` | `BDD-04` | Atendido | Integração SQLite + API |
-| `RF-003` | `internal/syncer/syncer.go`, `internal/watcher/watcher.go` | `BDD-02` | Parcial | Fake Drive + `-race` |
-| `RF-004` / `RN-006` | `internal/syncer/syncer.go` | `BDD-01` | Parcial *(correção Lote 2)* | Fault injection conflito |
-| `RF-005` / `RN-001` / `RN-002` | `internal/config/filters.go`, `internal/syncer/syncer.go` | `BDD-03` | Atendido | Unitário + Syncer |
-| `RF-006` | `internal/tools/tools.go` -> `filters.go`/`syncer.go` | `BDD-04` | Pendente integração *(Lote 3)* | Unitário + Scan |
-| `RF-007` / `RN-003` / `RN-004` | `internal/syncer/vcs.go` | — | Atendido | Unitário + SQLite |
-| `RF-008` | `internal/presence/presence.go` | — | Atendido | Mock `ControlSubStore` |
-| `RF-009`..`RF-012` | `internal/netstream/*`, `internal/gamer/*` | `BDD-06` | Atendido *(split IFCloud Lote 3)* | Estática + Mock + CI nativo |
-| `RF-013` / `RN-008` | `internal/github/manager.go` | — | Atendido | Git bare temp + Mock |
-| `RF-014` | `internal/tools/vault.go`, `internal/api/handlers_extended.go` | `BDD-05` | Parcial *(confinamento Lote 2)* | Crypto + HTTP segurança |
-| `RF-015` | `internal/services/manager.go` | — | Atendido (cadastro/teste) | `httptest` mock |
-| `RNF-002` | `internal/config/types.go` -> `syncer`/`client` | — | Ausente *(Lote 3)* | Teste de vazão |
-| `RNF-003` / `RNF-004` | `internal/drive/client.go`, `internal/syncer/syncer.go` | `BDD-01`, `BDD-02` | Parcial *(Lote 2)* | Fault injection + MD5 |
-| `RNF-005` / `RNF-006` | `internal/api/{webui,server}.go`, `emulators.go` | `BDD-05` | Ausente *(Lote 2)* | `security_test.go` |
-| `RNF-008` / `RNF-012` | `config/paths.go`, `filters.go`, `.github/workflows/ci.yml` | `BDD-06` | Parcial *(Lotes 4-5)* | Simulação + Matriz CI |
-| `RNF-015` | `PRIVACY.md` | — | Atendido | Revisão documental |
+| `RF-001` | `apps/engine/internal/drive/oauth.go`, `internal/config/env.go` | — | Atendido | `oauth_test.go` + Mock HTTP |
+| `RF-002` | `apps/engine/internal/api/server.go`, `apps/engine/internal/db/store.go` | `BDD-04` | Atendido | Integração SQLite WAL (`store_test.go`) + API |
+| `RF-003` | `apps/engine/internal/syncer/syncer.go`, `apps/engine/internal/watcher/watcher.go` | `BDD-02` | Atendido | Fake Drive + `-race` + `watcher_test.go` |
+| `RF-004` / `RN-006` | `apps/engine/internal/syncer/syncer.go` | `BDD-01` | Atendido | `integrity_ignore_test.go` (fault injection conflito) |
+| `RF-005` / `RN-001` / `RN-002` | `apps/engine/internal/config/filters.go`, `apps/engine/internal/syncer/syncer.go` | `BDD-03` | Atendido | Unitário + Syncer + `validators.test.ts` |
+| `RF-006` | `apps/engine/internal/config/filters.go`, `internal/syncer/syncer.go`, `internal/watcher/watcher.go` | `BDD-04` | Atendido | `integrity_ignore_test.go` (`.drivesyncignore`) |
+| `RF-007` / `RN-003` / `RN-004` | `apps/engine/internal/syncer/vcs.go` | — | Atendido | `syncer_test.go` + `vcs_security_test.go` + SQLite |
+| `RF-008` | `apps/engine/internal/presence/presence.go` | — | Atendido | Mock `ControlSubStore` em `syncer_test.go` |
+| `RF-009`..`RF-012` | `apps/engine/cmd/ifcloudd/main.go`, `internal/netstream/*`, `internal/gamer/*` | `BDD-06` | Atendido *(app separado IFCloud)* | Estática + Mock + CI 3 SOs (`gamer_test.go`, `netstream_test.go`) |
+| `RF-013` / `RN-008` | `apps/engine/internal/github/manager.go` | — | Atendido | Git bare temp + `manager_test.go` |
+| `RF-014` | `apps/engine/internal/tools/vault.go`, `apps/engine/internal/api/handlers_extended.go` | `BDD-05` | Atendido | `tools_test.go` + `security_test.go` |
+| `RF-015` | `apps/engine/internal/services/manager.go` | — | Atendido (cadastro/teste) | `services_test.go` (`httptest` mock) |
+| `RNF-002` | `apps/engine/internal/drive/throttle.go`, `drive/client.go`, `syncer/syncer.go` | — | Atendido | `throttle_test.go` (vazão) |
+| `RNF-003` / `RNF-004` | `apps/engine/internal/drive/client.go`, `apps/engine/internal/syncer/syncer.go` | `BDD-01`, `BDD-02` | Atendido | Fault injection + MD5 pós-download |
+| `RNF-005` / `RNF-006` | `apps/engine/internal/api/{webui,server}.go`, `config/masterkey.go`, `netstream/emulators.go` | `BDD-05` | Atendido | `security_test.go` + `netstream_test.go` |
+| `RNF-008` / `RNF-012` | `config/{paths,filters,env}.go`, `packaging/scripts/check-standards.mjs`, `.github/workflows/ci.yml` | `BDD-06` | Atendido *(CI 3 SOs)* | `portability_test.go` + Matriz CI (`ubuntu`, `windows`, `macos`) |
+| `RNF-015` | `PRIVACY.md`, `apps/engine/internal/config/env.go` | — | Atendido | Revisão documental + `env_test.go` (`RedactSecrets`) |

@@ -27,8 +27,8 @@ Por decisão explícita de usabilidade para redes domésticas e escolares (e com
 
 ---
 
-## 3. Roteiro de Desacoplamento Físico (Lote 3 da Fase 6)
+## 3. Estado do Desacoplamento Físico (Implementado)
 
-1. **Engine / CLI (`apps/engine`):** isolar perfil de inicialização e entrypoints distintos (`drivesyncd` sem auto-indexação pública IFCloud nem bind LAN aberto por padrão; `ifcloudd` ou modo dedicado explícito para o app IFCloud).
-2. **Frontend & Electron (`apps/desktop`):** restaurar a inicialização padrão do `DriveSync` para o fluxo Google Drive + GitHub e criar configuração/build dedicado para empacotar o app **IFCloud** de forma independente.
-3. **Empacotamento e Releases (`.github/workflows/release.yml`, `packaging/`):** garantir geração clara e separada dos instaladores **DriveSync** e do pacote **IFCloud** / `IFCloud-USB-Kit.zip`.
+1. **Engine / CLI (`apps/engine`):** núcleo compartilhado em `apps/engine/internal/daemon/run.go` com dois entrypoints distintos: `apps/engine/cmd/drivesyncd/main.go` (DriveSync padrão Google Drive + GitHub, sem auto-indexação pública IFCloud nem bind LAN aberto por padrão) e `apps/engine/cmd/ifcloudd/main.go` (IFCloud com servidor NetStream/WebDAV em LAN).
+2. **Frontend & Electron (`apps/desktop`):** a inicialização padrão do `DriveSync` (`electron-builder.yml`) retorna ao fluxo Google Drive + GitHub, enquanto o app **IFCloud** possui empacotamento independente via `apps/desktop/electron-builder.ifcloud.yml`.
+3. **Empacotamento e Releases (`.github/workflows/release.yml`, `packaging/scripts/build-engine.sh`):** geração separada dos binários e instaladores **DriveSync** e dos artefatos **IFCloud** + `IFCloud-USB-Kit.zip` para Linux, Windows e macOS.
