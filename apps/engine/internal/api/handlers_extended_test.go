@@ -132,15 +132,28 @@ func TestExtendedAPIEndpointsEndToEnd(t *testing.T) {
 		t.Fatalf("POST verify falhou: %d %s", rec.Code, rec.Body.String())
 	}
 	if rec := doReq(http.MethodPost, "/api/vault/encrypt", map[string]string{
+		"sourcePath": filepath.Join(tmp, "fora.txt"),
+		"destPath":   filepath.Join(folderDir, "fora.dsvault"),
+		"passphrase": "123456-vault-pass",
+	}); rec.Code != http.StatusForbidden {
+		t.Fatalf("vault/encrypt deveria bloquear path fora da pasta autorizada, obtido %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := doReq(http.MethodPost, "/api/stream/launch", map[string]string{
+		"emulatorId": "native_pc",
+		"target":     filepath.Join(tmp, "calc.exe"),
+	}); rec.Code != http.StatusForbidden {
+		t.Fatalf("stream/launch deveria bloquear execução fora da pasta autorizada, obtido %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := doReq(http.MethodPost, "/api/vault/encrypt", map[string]string{
 		"sourcePath": isoPath,
-		"destPath":   filepath.Join(tmp, "gt4.iso.dsvault"),
+		"destPath":   filepath.Join(folderDir, "gt4.iso.dsvault"),
 		"passphrase": "123456-vault-pass",
 	}); rec.Code != http.StatusOK {
 		t.Fatalf("vault/encrypt falhou: %d %s", rec.Code, rec.Body.String())
 	}
 	if rec := doReq(http.MethodPost, "/api/vault/decrypt", map[string]string{
-		"sourcePath": filepath.Join(tmp, "gt4.iso.dsvault"),
-		"destPath":   filepath.Join(tmp, "gt4-dec.iso"),
+		"sourcePath": filepath.Join(folderDir, "gt4.iso.dsvault"),
+		"destPath":   filepath.Join(folderDir, "gt4-dec.iso"),
 		"passphrase": "123456-vault-pass",
 	}); rec.Code != http.StatusOK {
 		t.Fatalf("vault/decrypt falhou: %d %s", rec.Code, rec.Body.String())

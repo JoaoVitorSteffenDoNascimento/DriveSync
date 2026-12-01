@@ -58,19 +58,7 @@ func NewAuthManager(store *db.Store, dataDir string) *AuthManager {
 }
 
 func (a *AuthManager) loadOrCreateMasterKey() ([]byte, error) {
-	keyPath := filepath.Join(a.dataDir, ".vault.key")
-	raw, err := os.ReadFile(keyPath)
-	if err == nil && len(raw) == 32 {
-		return raw, nil
-	}
-	key := make([]byte, 32)
-	if _, err := rand.Read(key); err != nil {
-		return nil, err
-	}
-	if err := os.WriteFile(keyPath, key, 0o600); err != nil {
-		return nil, err
-	}
-	return key, nil
+	return config.LoadOrCreateMasterKey(a.dataDir)
 }
 
 func (a *AuthManager) seal(plain []byte) ([]byte, error) {
@@ -250,8 +238,8 @@ func (a *AuthManager) ResolveOAuthClient() (string, string, error) {
 	if custom, ok, err := a.store.GetOAuthClient(); err == nil && ok && strings.TrimSpace(custom.ClientID) != "" {
 		return strings.TrimSpace(custom.ClientID), strings.TrimSpace(custom.ClientSecret), nil
 	}
-	if envID := strings.TrimSpace(os.Getenv("DRIVESYNC_GOOGLE_CLIENT_ID")); envID != "" {
-		return envID, strings.TrimSpace(os.Getenv("DRIVESYNC_GOOGLE_CLIENT_SECRET")), nil
+	if envID := config.GetEnvTrimmed(config.EnvGoogleClientID); envID != "" {
+		return envID, config.GetEnvTrimmed(config.EnvGoogleClientSecret), nil
 	}
 	if strings.TrimSpace(BuildGoogleClientID) != "" {
 		return strings.TrimSpace(BuildGoogleClientID), strings.TrimSpace(BuildGoogleClientSecret), nil
@@ -487,7 +475,7 @@ func (a *AuthManager) StartPKCE(ctx context.Context) (*PKCEFlow, error) {
 }
 
 func defaultRcloneConfPath() (string, error) {
-	if override := strings.TrimSpace(os.Getenv("RCLONE_CONFIG")); override != "" {
+	if override := config.GetEnvTrimmed(config.EnvRcloneConfig); override != "" {
 		return override, nil
 	}
 	cfgDir, err := os.UserConfigDir()

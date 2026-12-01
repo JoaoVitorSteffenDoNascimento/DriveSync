@@ -148,6 +148,7 @@ func scanLocalFolder(root string) (map[string]localFile, error) {
 
 func scanLocalFolderFor(root string, allowLargeMedia bool) (map[string]localFile, error) {
 	out := make(map[string]localFile)
+	customIgnore := config.LoadFolderIgnoreRules(root)
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
@@ -160,13 +161,16 @@ func scanLocalFolderFor(root string, allowLargeMedia bool) (map[string]localFile
 			return nil
 		}
 		slash := filepath.ToSlash(rel)
-		if config.ShouldIgnoreForFolder(slash, allowLargeMedia) {
-			if d.IsDir() {
+		if d.IsDir() {
+			if config.ShouldIgnoreForFolder(slash, allowLargeMedia) {
+				return filepath.SkipDir
+			}
+			if customIgnore != nil && !customIgnore.HasNegations() && customIgnore.Match(slash) {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if d.IsDir() {
+		if config.ShouldIgnoreWithMatcher(slash, allowLargeMedia, customIgnore) {
 			return nil
 		}
 		// Ignora symlinks para evitar loops/vazamento fora da pasta
@@ -424,6 +428,11 @@ func (s *Syncer) SyncFolder(ctx context.Context, folderID string) error {
 		})
 		return drive.ErrNotAuthenticated
 	}
+	if bc, ok := driveAPI.(interface {
+		SetBandwidthLimits(uploadKbps, downloadKbps int)
+	}); ok {
+		bc.SetBandwidthLimits(settings.MaxUploadKbps, settings.MaxDownloadKbps)
+	}
 
 	if st, statErr := os.Stat(folder.LocalPath); statErr != nil || !st.IsDir() {
 		msg := fmt.Sprintf("Pasta local não encontrada: %s", folder.LocalPath)
@@ -496,9 +505,10 @@ func (s *Syncer) SyncFolder(ctx context.Context, folderID string) error {
 		return scanErr
 	}
 
+	customIgnore := config.LoadFolderIgnoreRules(folder.LocalPath)
 	remoteMap := make(map[string]drive.RemoteEntry, len(remoteEntries))
 	for _, re := range remoteEntries {
-		if !config.IsSafeRelativePath(re.RelativePath) || config.ShouldIgnoreForFolder(re.RelativePath, folder.AllowLargeFiles) {
+		if !config.IsSafeRelativePath(re.RelativePath) || config.ShouldIgnoreWithMatcher(re.RelativePath, folder.AllowLargeFiles, customIgnore) {
 			continue
 		}
 		if re.AuthorEmail != "" {
@@ -801,7 +811,8 @@ func (s *Syncer) SyncFolder(ctx context.Context, folderID string) error {
 						s.recordBlockedSender(folder, relPath, rem)
 						continue
 					}
-					if conflictPath, cErr := preserveConflictCopy(loc.AbsPath, deviceTag); cErr == nil {
+					conflictPath, cErr := preserveConflictCopy(loc.AbsPath, deviceTag)
+					if cErr == nil {
 						conflictRel, _ := filepath.Rel(folder.LocalPath, conflictPath)
 						conflictChanges = append(conflictChanges, config.CommitFileChange{
 							RelativePath: relPath,
@@ -820,6 +831,7 @@ func (s *Syncer) SyncFolder(ctx context.Context, folderID string) error {
 						})
 					}
 					if err := s.downloadEntry(ctx, driveAPI, folder, rem); err != nil {
+						restoreConflictCopyOnFailure(conflictPath, loc.AbsPath)
 						hadErrors++
 						lastErr = err.Error()
 					}
@@ -829,19 +841,14 @@ func (s *Syncer) SyncFolder(ctx context.Context, folderID string) error {
 						s.recordBlocked4GB(folder, loc)
 						continue
 					}
-					// Baixa versão antiga do remoto como conflito antes de subir local
-					if conflictPath, cErr := nextConflictPath(loc.AbsPath, deviceTag); cErr == nil {
-						_, _ = driveAPI.DownloadFile(ctx, rem.ID, conflictPath, rem.Size, nil)
-						conflictRel, _ := filepath.Rel(folder.LocalPath, conflictPath)
-						conflictChanges = append(conflictChanges, config.CommitFileChange{
-							RelativePath: relPath,
-							Action:       "conflict",
-							RemoteFileID: rem.ID,
-							MD5:          rem.MD5,
-							SizeBytes:    rem.Size,
-							ConflictCopy: filepath.ToSlash(conflictRel),
-						})
+					// Baixa versão antiga do remoto como conflito antes de subir local; nunca sobrescreve se falhar.
+					ch, cErr := s.preserveRemoteConflictCopy(ctx, driveAPI, folder, rem, relPath, loc.AbsPath, deviceTag)
+					if cErr != nil {
+						hadErrors++
+						lastErr = cErr.Error()
+						continue
 					}
+					conflictChanges = append(conflictChanges, ch)
 					if err := s.uploadEntry(ctx, driveAPI, folder, settings, account, loc, rem.ID, maxBytes); err != nil {
 						hadErrors++
 						lastErr = err.Error()
@@ -909,7 +916,8 @@ func (s *Syncer) SyncFolder(ctx context.Context, folderID string) error {
 						s.recordBlockedSender(folder, relPath, rem)
 						continue
 					}
-					if conflictPath, cErr := preserveConflictCopy(loc.AbsPath, deviceTag); cErr == nil {
+					conflictPath, cErr := preserveConflictCopy(loc.AbsPath, deviceTag)
+					if cErr == nil {
 						conflictRel, _ := filepath.Rel(folder.LocalPath, conflictPath)
 						conflictChanges = append(conflictChanges, config.CommitFileChange{
 							RelativePath: relPath,
@@ -927,6 +935,7 @@ func (s *Syncer) SyncFolder(ctx context.Context, folderID string) error {
 						})
 					}
 					if err := s.downloadEntry(ctx, driveAPI, folder, rem); err != nil {
+						restoreConflictCopyOnFailure(conflictPath, loc.AbsPath)
 						hadErrors++
 						lastErr = err.Error()
 					}
@@ -936,18 +945,13 @@ func (s *Syncer) SyncFolder(ctx context.Context, folderID string) error {
 						s.recordBlocked4GB(folder, loc)
 						continue
 					}
-					if conflictPath, cErr := nextConflictPath(loc.AbsPath, deviceTag); cErr == nil {
-						_, _ = driveAPI.DownloadFile(ctx, rem.ID, conflictPath, rem.Size, nil)
-						conflictRel, _ := filepath.Rel(folder.LocalPath, conflictPath)
-						conflictChanges = append(conflictChanges, config.CommitFileChange{
-							RelativePath: relPath,
-							Action:       "conflict",
-							RemoteFileID: rem.ID,
-							MD5:          rem.MD5,
-							SizeBytes:    rem.Size,
-							ConflictCopy: filepath.ToSlash(conflictRel),
-						})
+					ch, cErr := s.preserveRemoteConflictCopy(ctx, driveAPI, folder, rem, relPath, loc.AbsPath, deviceTag)
+					if cErr != nil {
+						hadErrors++
+						lastErr = cErr.Error()
+						continue
 					}
+					conflictChanges = append(conflictChanges, ch)
 					if err := s.uploadEntry(ctx, driveAPI, folder, settings, account, loc, rem.ID, maxBytes); err != nil {
 						hadErrors++
 						lastErr = err.Error()
@@ -1161,6 +1165,18 @@ func (s *Syncer) downloadEntry(ctx context.Context, driveAPI drive.API, folder c
 	if err != nil {
 		return err
 	}
+	if rem.MD5 != "" && md5Hex != "" && !strings.EqualFold(rem.MD5, md5Hex) {
+		_ = os.Remove(dest)
+		_ = s.store.AddActivity(config.ActivityEvent{
+			FolderID:     folder.ID,
+			FolderName:   folder.Name,
+			Kind:         "error",
+			Level:        "error",
+			RelativePath: rem.RelativePath,
+			Message:      fmt.Sprintf("Integridade MD5 falhou ao baixar '%s' (esperado %s, obtido %s).", rem.RelativePath, rem.MD5, md5Hex),
+		})
+		return fmt.Errorf("integridade MD5 falhou para %s (esperado %s, obtido %s)", rem.RelativePath, rem.MD5, md5Hex)
+	}
 
 	info, err := os.Stat(dest)
 	if err != nil {
@@ -1240,7 +1256,14 @@ func (s *Syncer) uploadEntry(
 		BytesTotal:    loc.Size,
 	})
 
-	locHash, _ := fileMD5(loc.AbsPath)
+	preInfo, statErr := os.Stat(loc.AbsPath)
+	if statErr != nil {
+		return statErr
+	}
+	locHash, hashErr := fileMD5(loc.AbsPath)
+	if hashErr != nil {
+		return hashErr
+	}
 	upEntry, err := driveAPI.UploadFile(
 		ctx,
 		loc.AbsPath,
@@ -1283,8 +1306,8 @@ func (s *Syncer) uploadEntry(
 		RemoteFileID:  upEntry.ID,
 		RemoteMD5:     rMD5,
 		RemoteModTime: upEntry.ModTime.Format(time.RFC3339Nano),
-		LocalSize:     loc.Size,
-		LocalMtimeNs:  loc.MtimeNs,
+		LocalSize:     preInfo.Size(),
+		LocalMtimeNs:  preInfo.ModTime().UnixNano(),
 		LocalMD5:      locHash,
 		AuthorEmail:   account.Email,
 		AuthorName:    account.DisplayName,
@@ -1607,5 +1630,75 @@ func reconcileLocalCaseKeys(localMap map[string]localFile, remoteMap map[string]
 		localMap[remRel] = locVal
 		delete(localMap, locKey)
 		delete(localByLower, strings.ToLower(remRel))
+	}
+}
+
+func (s *Syncer) preserveRemoteConflictCopy(
+	ctx context.Context,
+	driveAPI drive.API,
+	folder config.SyncFolderConfig,
+	rem drive.RemoteEntry,
+	relPath string,
+	absPath string,
+	deviceTag string,
+) (config.CommitFileChange, error) {
+	conflictPath, cErr := nextConflictPath(absPath, deviceTag)
+	if cErr != nil {
+		_ = s.store.AddActivity(config.ActivityEvent{
+			FolderID:     folder.ID,
+			FolderName:   folder.Name,
+			Kind:         "conflict",
+			Level:        "error",
+			RelativePath: relPath,
+			Message:      fmt.Sprintf("Conflito em '%s': falha ao preparar cópia remota (%v). Sobrescrita abortada.", relPath, cErr),
+		})
+		return config.CommitFileChange{}, cErr
+	}
+	md5Hex, dErr := driveAPI.DownloadFile(ctx, rem.ID, conflictPath, rem.Size, nil)
+	if dErr != nil {
+		_ = os.Remove(conflictPath)
+		_ = s.store.AddActivity(config.ActivityEvent{
+			FolderID:     folder.ID,
+			FolderName:   folder.Name,
+			Kind:         "conflict",
+			Level:        "error",
+			RelativePath: relPath,
+			Message:      fmt.Sprintf("Conflito em '%s': falha ao baixar cópia remota (%v). Sobrescrita remota abortada para preservar dados.", relPath, dErr),
+		})
+		return config.CommitFileChange{}, dErr
+	}
+	if rem.MD5 != "" && md5Hex != "" && !strings.EqualFold(rem.MD5, md5Hex) {
+		_ = os.Remove(conflictPath)
+		err := fmt.Errorf("integridade MD5 falhou na cópia de conflito %s (esperado %s, obtido %s)", relPath, rem.MD5, md5Hex)
+		_ = s.store.AddActivity(config.ActivityEvent{
+			FolderID:     folder.ID,
+			FolderName:   folder.Name,
+			Kind:         "conflict",
+			Level:        "error",
+			RelativePath: relPath,
+			Message:      err.Error(),
+		})
+		return config.CommitFileChange{}, err
+	}
+	conflictRel, _ := filepath.Rel(folder.LocalPath, conflictPath)
+	return config.CommitFileChange{
+		RelativePath: relPath,
+		Action:       "conflict",
+		RemoteFileID: rem.ID,
+		MD5:          rem.MD5,
+		SizeBytes:    rem.Size,
+		ConflictCopy: filepath.ToSlash(conflictRel),
+	}, nil
+}
+
+func restoreConflictCopyOnFailure(conflictPath, origAbsPath string) {
+	if conflictPath == "" || origAbsPath == "" {
+		return
+	}
+	if _, err := os.Stat(origAbsPath); !os.IsNotExist(err) {
+		return
+	}
+	if _, err := os.Stat(conflictPath); err == nil {
+		_ = os.Rename(conflictPath, origAbsPath)
 	}
 }

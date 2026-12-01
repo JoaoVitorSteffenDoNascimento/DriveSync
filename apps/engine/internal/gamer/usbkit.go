@@ -236,7 +236,7 @@ func validateUSBTargetDir(raw string) (string, error) {
 		return "", err
 	}
 	clean := filepath.Clean(abs)
-	if clean == "/" || clean == "." {
+	if clean == "/" || clean == "." || filepath.Dir(clean) == clean {
 		return "", errors.New("o destino do Kit Pendrive não pode apontar para a raiz do sistema '/'")
 	}
 	if runtime.GOOS != "windows" {
@@ -245,6 +245,16 @@ func validateUSBTargetDir(raw string) (string, error) {
 			if clean == b || strings.HasPrefix(clean, b+"/") {
 				return "", fmt.Errorf("diretório de sistema não permitido como destino: %s", clean)
 			}
+		}
+	} else {
+		winDir := strings.TrimSpace(os.Getenv("WINDIR"))
+		if winDir == "" {
+			winDir = `C:\Windows`
+		}
+		winClean := filepath.Clean(winDir)
+		sep := string(filepath.Separator)
+		if strings.EqualFold(clean, winClean) || strings.HasPrefix(strings.ToLower(clean), strings.ToLower(winClean)+sep) {
+			return "", fmt.Errorf("diretório de sistema não permitido como destino: %s", clean)
 		}
 	}
 	return clean, nil

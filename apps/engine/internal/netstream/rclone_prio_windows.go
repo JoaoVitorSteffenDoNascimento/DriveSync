@@ -8,7 +8,7 @@ import (
 )
 
 const (
-	winCreateNoWindow          = 0x08000000
+	winCreateNoWindow           = 0x08000000
 	winBelowNormalPriorityClass = 0x00004000
 )
 

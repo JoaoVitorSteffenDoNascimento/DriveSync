@@ -11,7 +11,7 @@ import (
 
 // DataDir retorna o diretório persistente de dados e configurações do DriveSync.
 func DataDir() (string, error) {
-	if override := os.Getenv("DRIVESYNC_DATA_DIR"); override != "" {
+	if override := os.Getenv(EnvDataDir); override != "" {
 		if err := os.MkdirAll(override, 0o700); err != nil {
 			return "", err
 		}
@@ -35,7 +35,7 @@ func DataDir() (string, error) {
 
 // StateDir retorna o diretório XDG/local de estado compatível com os scripts legados no Linux.
 func StateDir() string {
-	if v := os.Getenv("NUVEM_STATE_DIR"); v != "" {
+	if v := os.Getenv(EnvNuvemStateDir); v != "" {
 		return v
 	}
 	if v := os.Getenv("XDG_STATE_HOME"); v != "" {

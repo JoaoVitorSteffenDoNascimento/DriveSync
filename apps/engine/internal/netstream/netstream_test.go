@@ -615,12 +615,12 @@ func TestPCWindowsWineCloudOnlyFolderAndFilter(t *testing.T) {
 		t.Fatal(err)
 	}
 	filesToCreate := map[string][]byte{
-		"Biblioteca/PC/MeuJogo/MeuJogo.exe":               exeBytes,
-		"Biblioteca/PC/MeuJogo/assets.pak":                pakBytes,
-		"Biblioteca/PC/MeuJogo/stage01.bin":               []byte("STAGE-BIN-DATA"),
-		"Biblioteca/PC/MeuJogo/intro.wmv":                 []byte("CUTSCENE-WMV"),
-		"Biblioteca/PC/MeuJogo/unins000.exe":              []byte("MZ-unins"),
-		"Biblioteca/PC/MeuJogo/UnityCrashHandler64.exe":   []byte("MZ-crash"),
+		"Biblioteca/PC/MeuJogo/MeuJogo.exe":                exeBytes,
+		"Biblioteca/PC/MeuJogo/assets.pak":                 pakBytes,
+		"Biblioteca/PC/MeuJogo/stage01.bin":                []byte("STAGE-BIN-DATA"),
+		"Biblioteca/PC/MeuJogo/intro.wmv":                  []byte("CUTSCENE-WMV"),
+		"Biblioteca/PC/MeuJogo/unins000.exe":               []byte("MZ-unins"),
+		"Biblioteca/PC/MeuJogo/UnityCrashHandler64.exe":    []byte("MZ-crash"),
 		"Biblioteca/PC/MeuJogo/_CommonRedist/vcredist.exe": []byte("MZ-vcred"),
 	}
 	for rel, content := range filesToCreate {
@@ -809,7 +809,8 @@ func TestPEArchitectureDetectionAndWineBackendSelection(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(fakePrefix, "drive_c", "windows", "syswow64", "kernel32.dll"), []byte("ok"), 0o644)
 
 	baseEnv := []string{"WINEPREFIX=" + fakePrefix}
-	env32 := prepareWineEnvForTarget("wine", pe32, tmp, baseEnv)
+	vulkanGPU := GPUCapabilities{HasVulkan: true, SupportsFsync: true, PrimaryVendor: "intel"}
+	env32 := prepareWineEnvWithGPU("wine", pe32, tmp, "linux", vulkanGPU, baseEnv)
 	if got := getEnvValue(env32, "WINE_D3D_CONFIG"); got != "renderer=gl" {
 		t.Fatalf("PE32 deveria receber WINE_D3D_CONFIG=renderer=gl, obtido %q", got)
 	}
@@ -817,9 +818,20 @@ func TestPEArchitectureDetectionAndWineBackendSelection(t *testing.T) {
 		t.Fatalf("esperava WINEDEBUG=-all, obtido %q", got)
 	}
 
-	env64 := prepareWineEnvForTarget("wine", pe64, tmp, baseEnv)
+	env64 := prepareWineEnvWithGPU("wine", pe64, tmp, "linux", vulkanGPU, baseEnv)
 	if got := getEnvValue(env64, "WINE_D3D_CONFIG"); got != "" {
 		t.Fatalf("PE32+ (64-bit) NÃO deve forçar renderer=gl (quebra Unity 6/D3D11), obtido %q", got)
+	}
+
+	noVulkanGPU := GPUCapabilities{HasVulkan: false, IsSoftwareRenderer: true, RecommendedWineD3D: "gl"}
+	env64Fallback := prepareWineEnvWithGPU("wine", pe64, tmp, "linux", noVulkanGPU, baseEnv)
+	if got := getEnvValue(env64Fallback, "WINE_D3D_CONFIG"); got != "renderer=gl" {
+		t.Fatalf("PE32+ sem Vulkan deve receber fallback WINE_D3D_CONFIG=renderer=gl, obtido %q", got)
+	}
+
+	envWin := prepareWineEnvWithGPU("wine", pe32, tmp, "windows", vulkanGPU, baseEnv)
+	if got := getEnvValue(envWin, "WINE_D3D_CONFIG"); got != "" {
+		t.Fatalf("targetOS=windows não deve injetar WINE_D3D_CONFIG, obtido %q", got)
 	}
 
 	// Em Windows (quando native_pc está instalado), deve priorizar native_pc antes de wine
@@ -1076,7 +1088,8 @@ func TestParseHTTPRangeBoundsAndLowInputLagWineEnv(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(fakePrefix, "drive_c", "windows", "system32", "kernel32.dll"), []byte("ok"), 0o644)
 	_ = os.WriteFile(filepath.Join(fakePrefix, "drive_c", "windows", "syswow64", "kernel32.dll"), []byte("ok"), 0o644)
 
-	env := prepareWineEnvForTarget("wine", pe32, tmp, []string{"WINEPREFIX=" + fakePrefix})
+	vulkanGPU := GPUCapabilities{HasVulkan: true, SupportsFsync: true, PrimaryVendor: "intel"}
+	env := prepareWineEnvWithGPU("wine", pe32, tmp, "linux", vulkanGPU, []string{"WINEPREFIX=" + fakePrefix})
 	if getEnvValue(env, "WINE_LARGE_ADDRESS_AWARE") != "1" {
 		t.Fatalf("PE32 deveria receber WINE_LARGE_ADDRESS_AWARE=1, obtido %q", getEnvValue(env, "WINE_LARGE_ADDRESS_AWARE"))
 	}

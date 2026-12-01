@@ -258,11 +258,11 @@ func (s *Server) unmountCloudDrive() {
 
 // prepareWritableCloudGameWorkdir cria um overlay gravável inteligente multi-nível para jogos de PC (.exe)
 // rodando a partir do disco virtual FUSE somente-leitura:
-// - Pastas pesadas de assets (StreamingAssets, Content, Atlases, FMOD, Movies, zone, main, _OST) viram 1 symlink (0 bytes).
-// - Pastas estruturais críticas (raiz, *_Data, Plugins, x86_64, bin, Binaries, gamedata, scripts, config, steam_settings)
-//   viram diretórios reais graváveis (até profundidade 4) com arquivos grandes como symlinks e configs pequenos copiados.
-// - Pastas de save/log/players (save, saves, logs, players, players2, userdata, profiles) ficam totalmente graváveis.
-// - Saves e configs editados pelo jogo permanecem preservados localmente nesse diretório gravável.
+//   - Pastas pesadas de assets (StreamingAssets, Content, Atlases, FMOD, Movies, zone, main, _OST) viram 1 symlink (0 bytes).
+//   - Pastas estruturais críticas (raiz, *_Data, Plugins, x86_64, bin, Binaries, gamedata, scripts, config, steam_settings)
+//     viram diretórios reais graváveis (até profundidade 4) com arquivos grandes como symlinks e configs pequenos copiados.
+//   - Pastas de save/log/players (save, saves, logs, players, players2, userdata, profiles) ficam totalmente graváveis.
+//   - Saves e configs editados pelo jogo permanecem preservados localmente nesse diretório gravável.
 func (s *Server) prepareWritableCloudGameWorkdir(folderID, relPath, cloudExePath string) (string, error) {
 	cloudGameDir := filepath.Dir(cloudExePath)
 

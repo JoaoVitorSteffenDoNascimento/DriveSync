@@ -2,14 +2,94 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, feat/**, chore/**]
   pull_request:
     branches: [main]
   workflow_dispatch:
 
 jobs:
-  test-core:
-    name: Shared, Desktop, Go Engine & Legacy Tests
+  test-matrix:
+    name: Cross-Platform QA (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/engine/go.mod
+          cache: true
+          cache-dependency-path: apps/engine/go.sum
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check version consistency
+        run: npm run version:check
+
+      - name: Build Shared & Desktop bundles
+        run: npm run build
+
+      - name: Typecheck all workspaces
+        run: npm run typecheck
+
+      - name: Sync Web UI dist for Go embed
+        shell: bash
+        run: |
+          rm -rf apps/engine/internal/api/webui/dist
+          mkdir -p apps/engine/internal/api/webui/dist
+          cp -R apps/desktop/dist/. apps/engine/internal/api/webui/dist/
+
+      - name: Run standards & lint checks
+        run: npm run lint
+
+      - name: Run Shared & Desktop tests (Vitest)
+        run: |
+          npm run test:shared
+          npm run test:desktop
+
+      - name: Run Go static checks (go vet)
+        shell: bash
+        run: cd apps/engine && go vet ./...
+
+      - name: Run Go tests with -race (Linux & macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: cd apps/engine && go test -race -count=1 ./...
+
+      - name: Run Go tests (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: cd apps/engine && go test -count=1 ./...
+
+      - name: Smoke check native Go binaries (drivesyncd & ifcloudd)
+        shell: bash
+        run: |
+          cd apps/engine
+          EXT=""
+          if [[ "${{ runner.os }}" == "Windows" ]]; then
+            EXT=".exe"
+          fi
+          TMP_BIN_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_BIN_DIR"' EXIT
+          go build -buildvcs=false -o "$TMP_BIN_DIR/drivesyncd${EXT}" ./cmd/drivesyncd
+          go build -buildvcs=false -o "$TMP_BIN_DIR/ifcloudd${EXT}" ./cmd/ifcloudd
+          "$TMP_BIN_DIR/drivesyncd${EXT}" --version
+          "$TMP_BIN_DIR/ifcloudd${EXT}" --version
+
+  linux-legacy-and-cross-compile:
+    name: Linux Legacy, GTK3 Syntax & Multi-Arch Engine Cross-Compile
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -40,11 +120,11 @@ jobs:
       - name: Build Shared & Desktop bundles
         run: npm run build
 
-      - name: Typecheck all workspaces
-        run: npm run typecheck
+      - name: Run legacy sync validation
+        run: npm run test:legacy
 
-      - name: Run Go static checks (go vet)
-        run: cd apps/engine && go vet ./...
+      - name: Validate Linux native Python UI syntax
+        run: python3 -m py_compile apps/native-linux/*.py
 
-      - name: Run unit and integration tests
-        run: npm test
+      - name: Cross-compile Go binaries (drivesyncd & ifcloudd for Linux/Win/macOS)
+        run: bash packaging/scripts/build-engine.sh all

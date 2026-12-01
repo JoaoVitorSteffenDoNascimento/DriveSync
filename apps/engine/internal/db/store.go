@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/brendha/drivesync/engine/internal/config"
@@ -49,29 +50,25 @@ func Open(dbPath string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o700); err != nil {
 		return nil, fmt.Errorf("create db dir: %w", err)
 	}
-	conn, err := sql.Open("sqlite", dbPath)
+	absPath, err := filepath.Abs(dbPath)
+	if err != nil {
+		absPath = dbPath
+	}
+	escaped := strings.NewReplacer("?", "%3F", "#", "%23").Replace(filepath.ToSlash(absPath))
+	dsn := "file:" + escaped + "?_pragma=busy_timeout(15000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(ON)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-2000)&_pragma=journal_size_limit(4194304)"
+	conn, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
 	// Em WAL, permitir múltiplas conexões simultâneas evita que leituras da UI (/api/snapshot, /api/stream/files)
-	// fiquem travadas esperando escritas em rajada durante uploads de centenas de arquivos.
+	// fiquem travadas esperando escritas em rajada durante uploads de centenas de arquivos;
+	// todos os PRAGMAs via DSN garantem busy_timeout=15000 em todas as conexões do pool.
 	conn.SetMaxOpenConns(4)
 	conn.SetMaxIdleConns(4)
 
-	pragmas := []string{
-		"PRAGMA journal_mode=WAL;",
-		"PRAGMA synchronous=NORMAL;",
-		"PRAGMA busy_timeout=15000;",
-		"PRAGMA foreign_keys=ON;",
-		"PRAGMA temp_store=MEMORY;",
-		"PRAGMA cache_size=-2000;",
-		"PRAGMA journal_size_limit=4194304;",
-	}
-	for _, p := range pragmas {
-		if _, err := conn.Exec(p); err != nil {
-			_ = conn.Close()
-			return nil, fmt.Errorf("pragma %q: %w", p, err)
-		}
+	if err := conn.Ping(); err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("ping sqlite: %w", err)
 	}
 
 	if _, err := conn.Exec(schemaSQL); err != nil {

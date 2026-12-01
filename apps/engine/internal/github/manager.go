@@ -59,22 +59,7 @@ func NewManager(store *db.Store, dataDir string) *Manager {
 }
 
 func (m *Manager) loadOrCreateMasterKey() ([]byte, error) {
-	keyPath := filepath.Join(m.dataDir, ".vault.key")
-	raw, err := os.ReadFile(keyPath)
-	if err == nil && len(raw) == 32 {
-		return raw, nil
-	}
-	key := make([]byte, 32)
-	if _, err := rand.Read(key); err != nil {
-		return nil, err
-	}
-	if err := os.MkdirAll(m.dataDir, 0o700); err != nil {
-		return nil, err
-	}
-	if err := os.WriteFile(keyPath, key, 0o600); err != nil {
-		return nil, err
-	}
-	return key, nil
+	return config.LoadOrCreateMasterKey(m.dataDir)
 }
 
 func (m *Manager) seal(plain []byte) ([]byte, error) {

@@ -24,13 +24,17 @@ type mockRemoteObj struct {
 }
 
 type mockDrive struct {
-	mu           sync.Mutex
-	filesByID    map[string]*mockRemoteObj
-	controlFiles map[string]map[string][]byte // rootID -> name -> bytes
-	nextID       int
-	canWriteRoot bool
-	downloads    int
-	uploads      int
+	mu               sync.Mutex
+	filesByID        map[string]*mockRemoteObj
+	controlFiles     map[string]map[string][]byte // rootID -> name -> bytes
+	nextID           int
+	canWriteRoot     bool
+	downloads        int
+	uploads          int
+	failDownloadErr  error
+	corruptMD5       bool
+	lastUploadKbps   int
+	lastDownloadKbps int
 }
 
 func newMockDrive() *mockDrive {
@@ -132,13 +136,25 @@ func (m *mockDrive) ListTree(context.Context, string) ([]drive.RemoteEntry, bool
 	return out, m.canWriteRoot, nil
 }
 
+func (m *mockDrive) SetBandwidthLimits(uploadKbps, downloadKbps int) {
+	m.mu.Lock()
+	m.lastUploadKbps = uploadKbps
+	m.lastDownloadKbps = downloadKbps
+	m.mu.Unlock()
+}
+
 func (m *mockDrive) DownloadFile(_ context.Context, fileID, destPath string, _ int64, _ drive.ProgressFunc) (string, error) {
 	m.mu.Lock()
+	failErr := m.failDownloadErr
+	corrupt := m.corruptMD5
 	obj, ok := m.filesByID[fileID]
-	if ok {
+	if ok && failErr == nil {
 		m.downloads++
 	}
 	m.mu.Unlock()
+	if failErr != nil {
+		return "", failErr
+	}
 	if !ok {
 		return "", fmt.Errorf("file %s not found", fileID)
 	}
@@ -147,6 +163,9 @@ func (m *mockDrive) DownloadFile(_ context.Context, fileID, destPath string, _ i
 	}
 	if err := os.WriteFile(destPath, obj.content, 0o644); err != nil {
 		return "", err
+	}
+	if corrupt {
+		return "00000000000000000000000000000000", nil
 	}
 	return obj.entry.MD5, nil
 }
