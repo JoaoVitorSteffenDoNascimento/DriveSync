@@ -1,6 +1,11 @@
 package config
 
-import "testing"
+import (
+	"bytes"
+	"log"
+	"strings"
+	"testing"
+)
 
 func TestGetEnvTrimmed(t *testing.T) {
 	t.Setenv(EnvToken, "  meu-token-local \t ")
@@ -48,5 +53,21 @@ func TestRedactSecrets(t *testing.T) {
 				t.Fatalf("RedactSecrets(%q) = %q, esperado %q", tc.in, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestLogPrintfRedactsSecrets(t *testing.T) {
+	var buf bytes.Buffer
+	oldOut := log.Writer()
+	log.SetOutput(&buf)
+	defer log.SetOutput(oldOut)
+
+	LogPrintf("falha auth header=Bearer secret123 client_secret=abc987")
+	out := buf.String()
+	if strings.Contains(out, "secret123") || strings.Contains(out, "abc987") {
+		t.Fatalf("log vazou segredo sem redação: %q", out)
+	}
+	if !strings.Contains(out, "Bearer [REDACTED]") || !strings.Contains(out, "client_secret=[REDACTED]") {
+		t.Fatalf("log não contém marcadores [REDACTED] esperados: %q", out)
 	}
 }

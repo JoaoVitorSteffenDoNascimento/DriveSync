@@ -3,7 +3,6 @@ package watcher
 import (
 	"context"
 	"io/fs"
-	"log"
 	"os"
 	"path/filepath"
 	"sync"
@@ -95,7 +94,7 @@ func (w *FolderWatcher) addTree(root string, startDir string, allowLarge bool, c
 			}
 		}
 		if addErr := w.fw.Add(p); addErr != nil {
-			log.Printf("[watcher] erro ao observar diretório %s: %v", p, addErr)
+			config.LogPrintf("[watcher] erro ao observar diretório %s: %v", p, addErr)
 		}
 		return nil
 	})
@@ -188,7 +187,7 @@ func (w *FolderWatcher) Run(ctx context.Context) {
 				return
 			}
 			if wErr != nil {
-				log.Printf("[watcher] erro fsnotify: %v", wErr)
+				config.LogPrintf("[watcher] erro fsnotify: %v", wErr)
 			}
 		}
 	}

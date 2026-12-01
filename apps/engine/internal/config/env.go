@@ -1,6 +1,8 @@
 package config
 
 import (
+	"fmt"
+	"log"
 	"os"
 	"regexp"
 	"strings"
@@ -45,4 +47,14 @@ func RedactSecrets(msg string) string {
 	redacted = reKVSecret.ReplaceAllString(redacted, "${1}[REDACTED]")
 	redacted = reKnownToken.ReplaceAllString(redacted, "[REDACTED]")
 	return redacted
+}
+
+// LogPrintf registra log padrão sanitizando automaticamente tokens e segredos na mensagem.
+func LogPrintf(format string, args ...any) {
+	log.Print(RedactSecrets(fmt.Sprintf(format, args...)))
+}
+
+// LogFatalf registra erro fatal sanitizando automaticamente tokens e segredos na mensagem.
+func LogFatalf(format string, args ...any) {
+	log.Fatal(RedactSecrets(fmt.Sprintf(format, args...)))
 }

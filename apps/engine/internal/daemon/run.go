@@ -9,7 +9,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"log"
 	"net"
 	"net/http"
 	"os"
@@ -119,14 +118,14 @@ func Run(opts Options) {
 	}
 	dataDir, err := config.DataDir()
 	if err != nil {
-		log.Fatalf("erro ao inicializar diretório de dados: %v", err)
+		config.LogFatalf("erro ao inicializar diretório de dados: %v", err)
 	}
 
 	startTime := time.Now()
 	dbPath := filepath.Join(dataDir, "drivesync.db")
 	store, err := db.Open(dbPath)
 	if err != nil {
-		log.Fatalf("erro ao abrir SQLite: %v", err)
+		config.LogFatalf("erro ao abrir SQLite: %v", err)
 	}
 	defer store.Close()
 
@@ -177,13 +176,13 @@ func Run(opts Options) {
 		return publicDriveCli, nil
 	})
 	if streamErr != nil {
-		log.Printf("aviso: não foi possível inicializar servidor de streaming: %v", streamErr)
+		config.LogPrintf("aviso: não foi possível inicializar servidor de streaming: %v", streamErr)
 	} else {
 		defer streamSrv.Stop()
 		streamSrv.SetRAMCacheProfile(initialSettings.MemoryProfile)
 		if isIFCloud && initialSettings.StreamPort > 0 {
 			if _, startErr := streamSrv.Start(initialSettings.StreamPort, initialSettings.StreamBindLAN, initialSettings.StreamPin, initialSettings.StreamCacheMaxMB); startErr != nil {
-				log.Printf("aviso: falha ao auto-iniciar streaming na porta %d: %v", initialSettings.StreamPort, startErr)
+				config.LogPrintf("aviso: falha ao auto-iniciar streaming na porta %d: %v", initialSettings.StreamPort, startErr)
 			} else {
 				go func() {
 					mCtx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
@@ -229,7 +228,7 @@ func Run(opts Options) {
 		}
 	})
 	if err != nil {
-		log.Fatalf("erro ao iniciar watcher: %v", err)
+		config.LogFatalf("erro ao iniciar watcher: %v", err)
 	}
 	defer fw.Close()
 
@@ -293,7 +292,7 @@ func Run(opts Options) {
 			MaxFileBytes:     config.LargeLibraryMaxUploadBytes,
 		})
 		if initErr != nil {
-			log.Printf("aviso IFCloud: falha ao inicializar biblioteca local: %v", initErr)
+			config.LogPrintf("aviso IFCloud: falha ao inicializar biblioteca local: %v", initErr)
 		} else {
 			if streamSrv != nil && !streamSrv.Status().Running {
 				streamPort := initialSettings.StreamPort
@@ -348,7 +347,7 @@ func Run(opts Options) {
 									})
 									loaded++
 								}
-								log.Printf("IFCloud: catálogo local carregado (%d arquivos com tamanhos reais)", loaded)
+								config.LogPrintf("IFCloud: catálogo local carregado (%d arquivos com tamanhos reais)", loaded)
 								apiSrv.Broadcast("snapshot_dirty", map[string]bool{"dirty": true})
 							}
 						}
@@ -395,10 +394,10 @@ func Run(opts Options) {
 					}
 				})
 				if listErr != nil {
-					log.Printf("aviso IFCloud: falha parcial ao listar pasta pública %s: %v", pubFolderID, listErr)
+					config.LogPrintf("aviso IFCloud: falha parcial ao listar pasta pública %s: %v", pubFolderID, listErr)
 				}
 				if indexed > 0 {
-					log.Printf("IFCloud: %d novo(s) arquivo(s) públicos descobertos", indexed)
+					config.LogPrintf("IFCloud: %d novo(s) arquivo(s) públicos descobertos", indexed)
 					apiSrv.Broadcast("snapshot_dirty", map[string]bool{"dirty": true})
 				}
 			}()
@@ -441,7 +440,7 @@ func Run(opts Options) {
 
 	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", *portFlag))
 	if err != nil {
-		log.Fatalf("erro ao escutar em 127.0.0.1:%d: %v", *portFlag, err)
+		config.LogFatalf("erro ao escutar em 127.0.0.1:%d: %v", *portFlag, err)
 	}
 	actualPort := ln.Addr().(*net.TCPAddr).Port
 	statePath := filepath.Join(dataDir, "daemon.json")
@@ -469,6 +468,6 @@ func Run(opts Options) {
 	}()
 
 	if err := httpSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		log.Fatalf("erro no servidor HTTP local: %v", err)
+		config.LogFatalf("erro no servidor HTTP local: %v", err)
 	}
 }
