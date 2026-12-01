@@ -3,6 +3,7 @@ package watcher
 import (
 	"context"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"sync"
@@ -17,8 +18,9 @@ import (
 type FolderWatcher struct {
 	mu         sync.Mutex
 	fw         *fsnotify.Watcher
-	roots      map[string]string // folderID -> rootPath
-	allowLarge map[string]bool   // folderID -> AllowLargeFiles
+	roots      map[string]string                // folderID -> rootPath
+	allowLarge map[string]bool                  // folderID -> AllowLargeFiles
+	ignores    map[string]*config.IgnoreMatcher // folderID -> .drivesyncignore
 	debounce   time.Duration
 	onChange   func(folderID string)
 }
@@ -35,6 +37,7 @@ func New(debounce time.Duration, onChange func(folderID string)) (*FolderWatcher
 		fw:         fw,
 		roots:      make(map[string]string),
 		allowLarge: make(map[string]bool),
+		ignores:    make(map[string]*config.IgnoreMatcher),
 		debounce:   debounce,
 		onChange:   onChange,
 	}, nil
@@ -56,6 +59,7 @@ func (w *FolderWatcher) SetFolders(folders []config.SyncFolderConfig) error {
 	}
 	w.roots = make(map[string]string)
 	w.allowLarge = make(map[string]bool)
+	w.ignores = make(map[string]*config.IgnoreMatcher)
 
 	for _, f := range folders {
 		if f.Paused || f.Direction == config.DirectionReceiveOnly {
@@ -66,23 +70,33 @@ func (w *FolderWatcher) SetFolders(folders []config.SyncFolderConfig) error {
 			continue
 		}
 		cleanRoot := filepath.Clean(f.LocalPath)
+		matcher := config.LoadFolderIgnoreRules(cleanRoot)
 		w.roots[f.ID] = cleanRoot
 		w.allowLarge[f.ID] = f.AllowLargeFiles
-		_ = w.addTree(cleanRoot, cleanRoot, f.AllowLargeFiles)
+		w.ignores[f.ID] = matcher
+		_ = w.addTree(cleanRoot, cleanRoot, f.AllowLargeFiles, matcher)
 	}
 	return nil
 }
 
-func (w *FolderWatcher) addTree(root string, startDir string, allowLarge bool) error {
+func (w *FolderWatcher) addTree(root string, startDir string, allowLarge bool, custom *config.IgnoreMatcher) error {
 	return filepath.WalkDir(startDir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || !d.IsDir() {
 			return nil
 		}
 		rel, relErr := filepath.Rel(root, p)
-		if relErr == nil && rel != "." && config.ShouldIgnoreForFolder(filepath.ToSlash(rel), allowLarge) {
-			return filepath.SkipDir
+		if relErr == nil && rel != "." {
+			slash := filepath.ToSlash(rel)
+			if config.ShouldIgnoreForFolder(slash, allowLarge) {
+				return filepath.SkipDir
+			}
+			if custom != nil && !custom.HasNegations() && custom.Match(slash) {
+				return filepath.SkipDir
+			}
 		}
-		_ = w.fw.Add(p)
+		if addErr := w.fw.Add(p); addErr != nil {
+			log.Printf("[watcher] erro ao observar diretório %s: %v", p, addErr)
+		}
 		return nil
 	})
 }
@@ -126,11 +140,13 @@ func (w *FolderWatcher) Run(ctx context.Context) {
 			matchedID := ""
 			matchedRoot := ""
 			matchedAllowLarge := false
+			var matchedIgnore *config.IgnoreMatcher
 			for id, root := range w.roots {
 				if isInside(root, ev.Name) {
 					matchedID = id
 					matchedRoot = root
 					matchedAllowLarge = w.allowLarge[id]
+					matchedIgnore = w.ignores[id]
 					break
 				}
 			}
@@ -141,14 +157,25 @@ func (w *FolderWatcher) Run(ctx context.Context) {
 			}
 
 			rel, err := filepath.Rel(matchedRoot, ev.Name)
-			if err != nil || config.ShouldIgnoreForFolder(filepath.ToSlash(rel), matchedAllowLarge) {
+			if err != nil {
+				continue
+			}
+			slashRel := filepath.ToSlash(rel)
+			if filepath.Base(ev.Name) == config.IgnoreFileName {
+				reloaded := config.LoadFolderIgnoreRules(matchedRoot)
+				w.mu.Lock()
+				w.ignores[matchedID] = reloaded
+				w.mu.Unlock()
+				matchedIgnore = reloaded
+			}
+			if config.ShouldIgnoreWithMatcher(slashRel, matchedAllowLarge, matchedIgnore) {
 				continue
 			}
 
 			// Se uma nova subpasta foi criada, adiciona watcher recursivo nela também (essencial no Linux inotify)
 			if ev.Op&(fsnotify.Create|fsnotify.Rename) != 0 {
 				if st, statErr := os.Stat(ev.Name); statErr == nil && st.IsDir() {
-					_ = w.addTree(matchedRoot, ev.Name, matchedAllowLarge)
+					_ = w.addTree(matchedRoot, ev.Name, matchedAllowLarge, matchedIgnore)
 				}
 			}
 
@@ -156,9 +183,12 @@ func (w *FolderWatcher) Run(ctx context.Context) {
 				schedule(matchedID)
 			}
 
-		case _, ok := <-w.fw.Errors:
+		case wErr, ok := <-w.fw.Errors:
 			if !ok {
 				return
+			}
+			if wErr != nil {
+				log.Printf("[watcher] erro fsnotify: %v", wErr)
 			}
 		}
 	}

@@ -46,9 +46,14 @@ if (process.platform === 'linux') {
   app.commandLine.appendSwitch('disable-dev-shm-usage');
 }
 
-// Edição IFCloud (kit pendrive plug & play focado em jogos): mesma UI leve do Linux
-// (apenas Jogos, Emuladores e Configurações), dados isolados e sem login Google Drive.
-const IS_IFCLOUD = (process.env.DRIVESYNC_EDITION || '').trim().toLowerCase() === 'ifcloud';
+// Edição IFCloud (aplicativo distinto focado em jogos 100% nuvem):
+// ativada quando DRIVESYNC_EDITION=ifcloud ou quando o binário/app empacotado se chama IFCloud.
+const EXEC_BASE = path.basename(process.execPath || '').toLowerCase();
+const APP_SLUG = (app.getName() || '').toLowerCase();
+const IS_IFCLOUD =
+  (process.env.DRIVESYNC_EDITION || '').trim().toLowerCase() === 'ifcloud' ||
+  EXEC_BASE.includes('ifcloud') ||
+  APP_SLUG.includes('ifcloud');
 const APP_DISPLAY_NAME =
   (process.env.DRIVESYNC_APP_NAME || '').trim() || (IS_IFCLOUD ? 'IFCloud' : 'DriveSync');
 
@@ -686,7 +691,8 @@ function createTrayIcon() {
 }
 
 function resolveEngineLaunch(): { command: string; args: string[]; cwd?: string } {
-  const binName = process.platform === 'win32' ? 'drivesyncd.exe' : 'drivesyncd';
+  const ext = process.platform === 'win32' ? '.exe' : '';
+  const binNames = IS_IFCLOUD ? [`ifcloudd${ext}`, `drivesyncd${ext}`] : [`drivesyncd${ext}`];
   const commonArgs = ['--port', '0'];
   const dataDirEnv = (process.env.DRIVESYNC_DATA_DIR || '').trim();
   if (dataDirEnv) {
@@ -698,37 +704,49 @@ function resolveEngineLaunch(): { command: string; args: string[]; cwd?: string 
   }
 
   if (app.isPackaged) {
-    const packagedBin = path.join(process.resourcesPath, 'bin', binName);
-    return { command: packagedBin, args: commonArgs };
+    for (const binName of binNames) {
+      const packagedBin = path.join(process.resourcesPath, 'bin', binName);
+      if (fs.existsSync(packagedBin)) {
+        return { command: packagedBin, args: commonArgs };
+      }
+    }
+    return { command: path.join(process.resourcesPath, 'bin', binNames[0]), args: commonArgs };
   }
 
-  const localBundledBin = path.resolve(__dirname, '..', 'bin', binName);
-  if (fs.existsSync(localBundledBin)) {
-    return { command: localBundledBin, args: commonArgs };
+  for (const binName of binNames) {
+    const localBundledBin = path.resolve(__dirname, '..', 'bin', binName);
+    if (fs.existsSync(localBundledBin)) {
+      return { command: localBundledBin, args: commonArgs };
+    }
   }
 
   if (process.platform === 'darwin') {
     const macArchDir = process.arch === 'arm64' ? 'mac-arm64' : 'mac-x64';
-    const macCandidates = [
-      path.resolve(__dirname, '..', 'resources', 'bin', macArchDir, binName),
-      path.resolve(__dirname, '..', 'resources', 'bin', 'mac', binName),
-    ];
-    for (const candidate of macCandidates) {
-      if (fs.existsSync(candidate)) {
-        return { command: candidate, args: commonArgs };
+    for (const binName of binNames) {
+      const macCandidates = [
+        path.resolve(__dirname, '..', 'resources', 'bin', macArchDir, binName),
+        path.resolve(__dirname, '..', 'resources', 'bin', 'mac', binName),
+      ];
+      for (const candidate of macCandidates) {
+        if (fs.existsSync(candidate)) {
+          return { command: candidate, args: commonArgs };
+        }
       }
     }
   }
 
-  const devBin = path.resolve(__dirname, '..', '..', 'engine', 'bin', binName);
-  if (fs.existsSync(devBin)) {
-    return { command: devBin, args: commonArgs };
+  for (const binName of binNames) {
+    const devBin = path.resolve(__dirname, '..', '..', 'engine', 'bin', binName);
+    if (fs.existsSync(devBin)) {
+      return { command: devBin, args: commonArgs };
+    }
   }
 
   const engineDir = path.resolve(__dirname, '..', '..', 'engine');
+  const cmdTarget = IS_IFCLOUD ? './cmd/ifcloudd' : './cmd/drivesyncd';
   return {
     command: 'go',
-    args: ['run', '-buildvcs=false', './cmd/drivesyncd', ...commonArgs],
+    args: ['run', '-buildvcs=false', cmdTarget, ...commonArgs],
     cwd: engineDir,
   };
 }
@@ -758,6 +776,8 @@ function startDaemon(): Promise<number> {
       cwd: launch.cwd,
       env: {
         ...process.env,
+        DRIVESYNC_EDITION: IS_IFCLOUD ? 'ifcloud' : 'drivesync',
+        DRIVESYNC_APP_NAME: APP_DISPLAY_NAME,
         DRIVESYNC_TOKEN: sessionToken,
         GOMEMLIMIT: memEnv.GOMEMLIMIT,
         GOGC: memEnv.GOGC,

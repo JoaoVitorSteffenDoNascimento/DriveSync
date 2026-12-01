@@ -1,0 +1,95 @@
+appId: com.ifcloud.desktop
+productName: IFCloud
+executableName: ifcloud
+copyright: Copyright © 2026 IFCloud / DriveSync
+electronVersion: 36.9.5
+asar: true
+compression: maximum
+directories:
+  output: release-ifcloud
+  buildResources: build
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - package.json
+  - '!**/*.map'
+  - '!**/*.test.*'
+  - '!**/*.spec.*'
+win:
+  icon: build/icon.png
+  artifactName: IFCloud-Windows-x64.${ext}
+  extraResources:
+    - from: resources/bin/win
+      to: bin
+      filter:
+        - 'ifcloudd*'
+        - 'drivesyncd*'
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+nsis:
+  artifactName: IFCloud-Setup-Windows-x64.exe
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+portable:
+  artifactName: IFCloud-Portable-Windows-x64.exe
+mac:
+  icon: build/icon.png
+  category: public.app-category.games
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  entitlements: ../../packaging/macos/entitlements.mac.plist
+  entitlementsInherit: ../../packaging/macos/entitlements.mac.plist
+  artifactName: IFCloud-macOS-${arch}.${ext}
+  extraResources:
+    - from: resources/bin/mac
+      to: bin
+      filter:
+        - 'ifcloudd*'
+        - 'drivesyncd*'
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+    - target: zip
+      arch:
+        - arm64
+        - x64
+dmg:
+  title: IFCloud
+  artifactName: IFCloud-macOS-${arch}.dmg
+linux:
+  icon: build/icon.png
+  artifactName: IFCloud-Linux-x64.${ext}
+  extraResources:
+    - from: resources/bin/linux
+      to: bin
+      filter:
+        - 'ifcloudd*'
+        - 'drivesyncd*'
+  category: Game;Network;
+  maintainer: DriveSync <contato@drivesync.local>
+  synopsis: IFCloud — Jogos e emuladores 100% na nuvem com saves isolados
+  description: >
+    Aplicativo independente do IFCloud para acessar bibliotecas públicas de jogos na nuvem
+    via streaming sob demanda, disco virtual WebDAV e perfis de saves por jogador.
+  target:
+    - target: AppImage
+      arch:
+        - x64
+    - target: deb
+      arch:
+        - x64
+deb:
+  depends:
+    - libnotify4
+    - libnss3
+    - libxss1

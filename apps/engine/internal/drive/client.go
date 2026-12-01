@@ -47,11 +47,13 @@ type GoogleDriveClient struct {
 	apiBaseURL      string
 	uploadURL       string
 
-	ensureMu      sync.Mutex
-	dirMu         sync.RWMutex
-	dirCache      map[string]cachedDirEntry
-	freshFolders  map[string]time.Time
-	freshUploaded map[string]struct{}
+	ensureMu        sync.Mutex
+	dirMu           sync.RWMutex
+	dirCache        map[string]cachedDirEntry
+	freshFolders    map[string]time.Time
+	freshUploaded   map[string]struct{}
+	uploadLimiter   *BandwidthLimiter
+	downloadLimiter *BandwidthLimiter
 }
 
 func newDriveHTTPTransport(respHeaderTimeout time.Duration) *http.Transport {
@@ -110,17 +112,34 @@ func NewGoogleDriveClient(ts oauth2.TokenSource) *GoogleDriveClient {
 		apiBaseURL:      "https://www.googleapis.com/drive/v3",
 		uploadURL:       "https://www.googleapis.com/upload/drive/v3",
 		dirCache:        make(map[string]cachedDirEntry),
+		uploadLimiter:   NewBandwidthLimiter(0),
+		downloadLimiter: NewBandwidthLimiter(0),
 	}
 }
 
 // NewGoogleDriveClientWithBase é útil para testes unitários/integração usando httptest.Server.
 func NewGoogleDriveClientWithBase(httpClient *http.Client, apiBaseURL, uploadURL string) *GoogleDriveClient {
 	return &GoogleDriveClient{
-		httpClient:   httpClient,
-		streamClient: httpClient,
-		apiBaseURL:   strings.TrimRight(apiBaseURL, "/"),
-		uploadURL:    strings.TrimRight(uploadURL, "/"),
-		dirCache:     make(map[string]cachedDirEntry),
+		httpClient:      httpClient,
+		streamClient:    httpClient,
+		apiBaseURL:      strings.TrimRight(apiBaseURL, "/"),
+		uploadURL:       strings.TrimRight(uploadURL, "/"),
+		dirCache:        make(map[string]cachedDirEntry),
+		uploadLimiter:   NewBandwidthLimiter(0),
+		downloadLimiter: NewBandwidthLimiter(0),
+	}
+}
+
+// SetBandwidthLimits configura o throttling de upload e download em KiB/s (<= 0 = ilimitado).
+func (c *GoogleDriveClient) SetBandwidthLimits(uploadKbps, downloadKbps int) {
+	if c == nil {
+		return
+	}
+	if c.uploadLimiter != nil {
+		c.uploadLimiter.SetLimitKbps(uploadKbps)
+	}
+	if c.downloadLimiter != nil {
+		c.downloadLimiter.SetLimitKbps(downloadKbps)
 	}
 }
 
@@ -889,11 +908,20 @@ func (c *GoogleDriveClient) DownloadFile(ctx context.Context, fileID string, des
 		total = resp.ContentLength
 	}
 
-	buf := make([]byte, 256*1024)
+	bufSz := 256 * 1024
+	if c.downloadLimiter != nil && c.downloadLimiter.Active() {
+		bufSz = throttleSliceBytes
+	}
+	buf := make([]byte, bufSz)
 	var written int64
 	for {
 		n, readErr := resp.Body.Read(buf)
 		if n > 0 {
+			if c.downloadLimiter != nil {
+				if wErr := c.downloadLimiter.WaitN(ctx, n); wErr != nil {
+					return "", wErr
+				}
+			}
 			if _, err := fh.Write(buf[:n]); err != nil {
 				return "", err
 			}
@@ -1138,10 +1166,15 @@ func (c *GoogleDriveClient) uploadMultipart(
 	bodyBytes := body.Bytes()
 	contentType := "multipart/related; boundary=" + mw.Boundary()
 	resp, err := c.doRequestWithRetry(ctx, func() (*http.Request, error) {
-		req, err := http.NewRequestWithContext(ctx, method, u, bytes.NewReader(bodyBytes))
+		var bodyReader io.Reader = bytes.NewReader(bodyBytes)
+		if c.uploadLimiter != nil && c.uploadLimiter.Active() {
+			bodyReader = newThrottledReader(ctx, bodyReader, c.uploadLimiter)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, u, bodyReader)
 		if err != nil {
 			return nil, err
 		}
+		req.ContentLength = int64(len(bodyBytes))
 		req.Header.Set("Content-Type", contentType)
 		return req, nil
 	})
@@ -1240,7 +1273,11 @@ func (c *GoogleDriveClient) uploadResumable(
 		contentRange := fmt.Sprintf("bytes %d-%d/%d", offset, end, size)
 		chunkSlice := buf[:n]
 		chunkResp, err := c.doRequestWithRetry(ctx, func() (*http.Request, error) {
-			chunkReq, err := http.NewRequestWithContext(ctx, http.MethodPut, sessionURI, bytes.NewReader(chunkSlice))
+			var chunkReader io.Reader = bytes.NewReader(chunkSlice)
+			if c.uploadLimiter != nil && c.uploadLimiter.Active() {
+				chunkReader = newThrottledReader(ctx, chunkReader, c.uploadLimiter)
+			}
+			chunkReq, err := http.NewRequestWithContext(ctx, http.MethodPut, sessionURI, chunkReader)
 			if err != nil {
 				return nil, err
 			}

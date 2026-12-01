@@ -2,10 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   FolderSync,
-  Gamepad2,
   GitBranch,
   Layers,
-  Radio,
   RefreshCw,
   Search,
   Settings,
@@ -33,7 +31,6 @@ interface CommandPaletteProps {
   snapshot: DaemonSnapshot;
   onNavigate: (tab: AppNavTab) => void;
   onSyncAll: () => Promise<void>;
-  onToggleGameMode: () => Promise<void>;
   onClose: () => void;
 }
 
@@ -50,7 +47,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   snapshot,
   onNavigate,
   onSyncAll,
-  onToggleGameMode,
   onClose,
 }) => {
   const [query, setQuery] = useState('');
@@ -78,13 +74,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         hint: 'Diagrama ERD e Merge Requests',
         icon: <GitBranch size={15} />,
         run: () => onNavigate('graph'),
-      },
-      {
-        id: 'nav-stream',
-        label: 'Ir para Streaming & Jogos',
-        hint: 'Servidor HTTP/WebDAV, PS2 e emuladores',
-        icon: <Radio size={15} />,
-        run: () => onNavigate('stream'),
       },
       {
         id: 'nav-tools',
@@ -128,19 +117,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         icon: <RefreshCw size={15} />,
         run: () => onSyncAll(),
       },
-      {
-        id: 'action-game-mode',
-        label: snapshot.settings.gameMode
-          ? 'Desativar Modo Jogo / Foco'
-          : 'Ativar Modo Jogo / Foco',
-        hint: snapshot.settings.gameMode
-          ? 'Retomar sincronização automática em segundo plano'
-          : 'Pausar sync em background enquanto joga',
-        icon: <Gamepad2 size={15} />,
-        run: () => onToggleGameMode(),
-      },
     ],
-    [onNavigate, onSyncAll, onToggleGameMode, snapshot.folders.length, snapshot.settings.gameMode],
+    [onNavigate, onSyncAll, snapshot.folders.length],
   );
 
   const filteredActions = useMemo(() => {

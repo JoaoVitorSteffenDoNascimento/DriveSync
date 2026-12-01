@@ -8,7 +8,6 @@ import {
   Gamepad2,
   GitBranch,
   Layers,
-  Radio,
   Search,
   Settings,
   Users,
@@ -369,7 +368,7 @@ export const App: React.FC<{ overrideClient?: DaemonClient }> = ({ overrideClien
           <div>
             <div className="brand-title">{appName}</div>
             <div className="brand-sub">
-              {isIFCloud ? `Jogos Plug & Play • v${APP_VERSION}` : `Simples e seguro • v${APP_VERSION}`}
+              {isIFCloud ? `Jogos Plug & Play • v${APP_VERSION}` : `Google Drive + GitHub • v${APP_VERSION}`}
             </div>
           </div>
         </div>
@@ -421,22 +420,6 @@ export const App: React.FC<{ overrideClient?: DaemonClient }> = ({ overrideClien
           onClick={() => setTab('graph')}
         >
           <GitBranch size={17} /> Grafo & Branches
-        </button>
-
-        <button
-          type="button"
-          className={`nav-btn ${tab === 'games' ? 'active' : ''}`}
-          onClick={() => setTab('games')}
-        >
-          <Gamepad2 size={17} /> Jogos
-        </button>
-
-        <button
-          type="button"
-          className={`nav-btn ${tab === 'stream' ? 'active' : ''}`}
-          onClick={() => setTab('stream')}
-        >
-          <Radio size={17} /> Streaming
         </button>
 
         <button
@@ -513,6 +496,7 @@ export const App: React.FC<{ overrideClient?: DaemonClient }> = ({ overrideClien
             </button>
             )}
 
+            {isIFCloud && (
             <button
               type="button"
               className={`gamemode-pill ${snapshot.settings.gameMode ? 'active' : ''}`}
@@ -523,6 +507,7 @@ export const App: React.FC<{ overrideClient?: DaemonClient }> = ({ overrideClien
               <Gamepad2 size={14} />
               <span>{snapshot.settings.gameMode ? 'Modo Jogo ativo' : 'Modo Jogo'}</span>
             </button>
+            )}
 
             {isIFCloud ? (
               <span className="account-pill" title="Biblioteca pública de jogos ativa (sem login)">
@@ -679,7 +664,6 @@ export const App: React.FC<{ overrideClient?: DaemonClient }> = ({ overrideClien
             snapshot={snapshot}
             onNavigate={(nextTab) => setTab(nextTab)}
             onSyncAll={handleSyncAll}
-            onToggleGameMode={handleToggleGameMode}
             onClose={() => setShowPalette(false)}
           />
         )}

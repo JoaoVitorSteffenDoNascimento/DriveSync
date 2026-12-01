@@ -37,7 +37,6 @@ build_target() {
   if [[ "$goos" == "windows" ]]; then
     ext=".exe"
   fi
-  local bin_name="drivesyncd${ext}"
   local ldflags="-s -w"
   if [[ -n "${DRIVESYNC_GOOGLE_CLIENT_ID:-}" ]]; then
     ldflags="$ldflags -X 'github.com/brendha/drivesync/engine/internal/drive.BuildGoogleClientID=${DRIVESYNC_GOOGLE_CLIENT_ID}'"
@@ -45,13 +44,6 @@ build_target() {
   if [[ -n "${DRIVESYNC_GOOGLE_CLIENT_SECRET:-}" ]]; then
     ldflags="$ldflags -X 'github.com/brendha/drivesync/engine/internal/drive.BuildGoogleClientSecret=${DRIVESYNC_GOOGLE_CLIENT_SECRET}'"
   fi
-
-  echo "[build-engine] Compilando $goos/$goarch -> $bin_name"
-  (
-    cd "$ENGINE_DIR"
-    GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 \
-      go build -buildvcs=false -trimpath -ldflags="$ldflags" -o "$OUT_ENGINE_BIN/${goos}-${goarch}-${bin_name}" ./cmd/drivesyncd
-  )
 
   local os_subdir="linux"
   if [[ "$goos" == "windows" ]]; then
@@ -61,59 +53,72 @@ build_target() {
   fi
   mkdir -p "$OUT_DESKTOP_BIN/$os_subdir"
 
-  # Copia o binário esperado para o empacotamento atual em apps/desktop/resources/bin/<os>
-  cp "$OUT_ENGINE_BIN/${goos}-${goarch}-${bin_name}" "$OUT_DESKTOP_BIN/$os_subdir/$bin_name"
-  if [[ "$goos" == "darwin" ]]; then
-    local mac_arch_dir="mac-arm64"
-    if [[ "$goarch" == "amd64" ]]; then
-      mac_arch_dir="mac-x64"
-    fi
-    mkdir -p "$OUT_DESKTOP_BIN/$mac_arch_dir"
-    cp "$OUT_ENGINE_BIN/${goos}-${goarch}-${bin_name}" "$OUT_DESKTOP_BIN/$mac_arch_dir/$bin_name"
-    chmod +x "$OUT_DESKTOP_BIN/$mac_arch_dir/$bin_name"
-  fi
-
   local host_os host_arch
   host_os="$(go env GOOS)"
   host_arch="$(go env GOARCH)"
-  if [[ "$TARGET" != "all" ]] || [[ "$goos" == "$host_os" && "$goarch" == "$host_arch" ]]; then
-    cp "$OUT_ENGINE_BIN/${goos}-${goarch}-${bin_name}" "$OUT_ENGINE_BIN/$bin_name"
-    if [[ "$goos" != "windows" ]]; then
-      chmod +x "$OUT_ENGINE_BIN/$bin_name"
-    fi
-  fi
 
-  if [[ "$goos" != "windows" ]]; then
-    chmod +x "$OUT_DESKTOP_BIN/$os_subdir/$bin_name"
-  fi
+  for cmd in drivesyncd ifcloudd; do
+    local bin_name="${cmd}${ext}"
+    echo "[build-engine] Compilando $goos/$goarch -> $bin_name"
+    (
+      cd "$ENGINE_DIR"
+      GOOS="$goos" GOARCH="$goarch" CGO_ENABLED=0 \
+        go build -buildvcs=false -trimpath -ldflags="$ldflags" -o "$OUT_ENGINE_BIN/${goos}-${goarch}-${bin_name}" "./cmd/${cmd}"
+    )
+
+    cp "$OUT_ENGINE_BIN/${goos}-${goarch}-${bin_name}" "$OUT_DESKTOP_BIN/$os_subdir/$bin_name"
+    if [[ "$goos" == "darwin" ]]; then
+      local mac_arch_dir="mac-arm64"
+      if [[ "$goarch" == "amd64" ]]; then
+        mac_arch_dir="mac-x64"
+      fi
+      mkdir -p "$OUT_DESKTOP_BIN/$mac_arch_dir"
+      cp "$OUT_ENGINE_BIN/${goos}-${goarch}-${bin_name}" "$OUT_DESKTOP_BIN/$mac_arch_dir/$bin_name"
+      chmod +x "$OUT_DESKTOP_BIN/$mac_arch_dir/$bin_name"
+    fi
+
+    if [[ "$TARGET" != "all" ]] || [[ "$goos" == "$host_os" && "$goarch" == "$host_arch" ]]; then
+      cp "$OUT_ENGINE_BIN/${goos}-${goarch}-${bin_name}" "$OUT_ENGINE_BIN/$bin_name"
+      if [[ "$goos" != "windows" ]]; then
+        chmod +x "$OUT_ENGINE_BIN/$bin_name"
+      fi
+    fi
+
+    if [[ "$goos" != "windows" ]]; then
+      chmod +x "$OUT_DESKTOP_BIN/$os_subdir/$bin_name"
+    fi
+  done
 }
 
 finalize_macos_default_bin() {
-  local arm_bin="$OUT_DESKTOP_BIN/mac-arm64/drivesyncd"
-  local x64_bin="$OUT_DESKTOP_BIN/mac-x64/drivesyncd"
-  local default_bin="$OUT_DESKTOP_BIN/mac/drivesyncd"
   mkdir -p "$OUT_DESKTOP_BIN/mac"
-
-  if [[ -f "$arm_bin" && -f "$x64_bin" ]] && command -v lipo >/dev/null 2>&1; then
-    echo "[build-engine] Gerando binário universal macOS (arm64 + x86_64) via lipo"
-    lipo -create -output "$default_bin" "$arm_bin" "$x64_bin"
-    chmod +x "$default_bin"
-    return
-  fi
-
   local host_os host_arch
   host_os="$(go env GOOS)"
   host_arch="$(go env GOARCH)"
-  if [[ "$host_os" == "darwin" && "$host_arch" == "amd64" && -f "$x64_bin" ]]; then
-    cp "$x64_bin" "$default_bin"
-  elif [[ -f "$arm_bin" ]]; then
-    cp "$arm_bin" "$default_bin"
-  elif [[ -f "$x64_bin" ]]; then
-    cp "$x64_bin" "$default_bin"
-  fi
-  if [[ -f "$default_bin" ]]; then
-    chmod +x "$default_bin"
-  fi
+
+  for cmd in drivesyncd ifcloudd; do
+    local arm_bin="$OUT_DESKTOP_BIN/mac-arm64/${cmd}"
+    local x64_bin="$OUT_DESKTOP_BIN/mac-x64/${cmd}"
+    local default_bin="$OUT_DESKTOP_BIN/mac/${cmd}"
+
+    if [[ -f "$arm_bin" && -f "$x64_bin" ]] && command -v lipo >/dev/null 2>&1; then
+      echo "[build-engine] Gerando binário universal macOS (arm64 + x86_64) via lipo -> ${cmd}"
+      lipo -create -output "$default_bin" "$arm_bin" "$x64_bin"
+      chmod +x "$default_bin"
+      continue
+    fi
+
+    if [[ "$host_os" == "darwin" && "$host_arch" == "amd64" && -f "$x64_bin" ]]; then
+      cp "$x64_bin" "$default_bin"
+    elif [[ -f "$arm_bin" ]]; then
+      cp "$arm_bin" "$default_bin"
+    elif [[ -f "$x64_bin" ]]; then
+      cp "$x64_bin" "$default_bin"
+    fi
+    if [[ -f "$default_bin" ]]; then
+      chmod +x "$default_bin"
+    fi
+  done
 }
 
 case "$TARGET" in

@@ -992,7 +992,7 @@ describe('App UI DriveSync', () => {
     }
   });
 
-  it('navega por Streaming & Jogos (QR Code seguro), Ferramentas (Diagnóstico RAM) e Paleta Ctrl+K', async () => {
+  it('mantém DriveSync focado em Google Drive + GitHub (sem Jogos/Streaming), navega em Ferramentas (Diagnóstico RAM) e Paleta Ctrl+K', async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const container = document.createElement('div');
     document.body.appendChild(container);
@@ -1005,51 +1005,22 @@ describe('App UI DriveSync', () => {
       });
       await act(async () => {});
 
-      // 1. Streaming (aba separada de Jogos)
-      const streamBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button.nav-btn')).find((b) =>
-        b.textContent?.trim() === 'Streaming',
+      const navLabels = Array.from(container.querySelectorAll<HTMLButtonElement>('aside button.nav-btn')).map(
+        (b) => b.textContent?.replace(/\d+$/, '').trim(),
       );
-      expect(streamBtn).toBeDefined();
-      await act(async () => {
-        streamBtn!.click();
-      });
-      await waitForText(container, 'ShadowOfTheColossus.iso');
+      expect(navLabels).toEqual([
+        'Pastas',
+        'Grafo & Branches',
+        'Ferramentas',
+        'Serviços',
+        'Meus Dispositivos',
+        'Atividade',
+        'Configurações',
+      ]);
+      expect(navLabels).not.toContain('Jogos');
+      expect(navLabels).not.toContain('Streaming');
 
-      expect(container.textContent).toContain('Streaming de Rede & Mídia');
-      expect(container.textContent).toContain('Biblioteca de Jogos');
-      expect(container.textContent).toContain('Pasta: Drive Master Equipe');
-      expect(container.textContent).toContain('Cache Hit Rate');
-      expect(container.textContent).toContain('90%');
-      expect(container.textContent).toContain('Montagem como Disco de Rede (WebDAV)');
-      expect(container.textContent).toContain('PCSX2 (PlayStation 2)');
-
-      // Jogar em 1 clique sem configuração manual
-      const playBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
-        b.textContent?.trim() === 'Jogar',
-      );
-      expect(playBtn).toBeDefined();
-      await act(async () => {
-        playBtn!.click();
-      });
-      expect(mockClient.playStreamItem).toHaveBeenCalledWith({
-        folderId: 'master-1',
-        relativePath: 'PS2/ShadowOfTheColossus.iso',
-      });
-
-      // Compartilha na LAN e valida QR Code renderizado via data URI seguro (img)
-      const shareLanBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
-        b.textContent?.includes('Compartilhar LAN'),
-      );
-      expect(shareLanBtn).toBeDefined();
-      await act(async () => {
-        shareLanBtn!.click();
-      });
-      await waitForText(container, 'Link LAN pronto: ShadowOfTheColossus.iso');
-      const qrImg = container.querySelector<HTMLImageElement>('img.qr-image');
-      expect(qrImg).not.toBeNull();
-      expect(qrImg?.src.startsWith('data:image/svg+xml')).toBe(true);
-
-      // 2. Ferramentas -> Diagnóstico & Backup -> Compactar banco SQLite
+      // 1. Ferramentas -> Diagnóstico & Backup -> Compactar banco SQLite
       const toolsBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button.nav-btn')).find((b) =>
         b.textContent?.includes('Ferramentas'),
       );
@@ -1080,21 +1051,22 @@ describe('App UI DriveSync', () => {
       });
       expect(mockClient.compactDatabase).toHaveBeenCalledTimes(1);
 
-      // 3. Paleta de Comandos via atalho Ctrl+K + alternar Modo Jogo
+      // 2. Paleta de Comandos via atalho Ctrl+K -> aciona sincronização geral
       await act(async () => {
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true }));
       });
       await waitForText(container, 'Comandos e navegação');
       expect(container.textContent).toContain('Sincronizar todas as pastas agora');
+      expect(container.textContent).not.toContain('Ir para Streaming & Jogos');
 
-      const gameModeAction = Array.from(container.querySelectorAll<HTMLButtonElement>('button.cmd-item')).find((b) =>
-        b.textContent?.includes('Ativar Modo Jogo / Foco'),
+      const syncAllAction = Array.from(container.querySelectorAll<HTMLButtonElement>('button.cmd-item')).find((b) =>
+        b.textContent?.includes('Sincronizar todas as pastas agora'),
       );
-      expect(gameModeAction).toBeDefined();
+      expect(syncAllAction).toBeDefined();
       await act(async () => {
-        gameModeAction!.click();
+        syncAllAction!.click();
       });
-      expect(mockClient.setGameMode).toHaveBeenCalledWith(true);
+      expect(mockClient.syncNow).toHaveBeenCalledTimes(1);
     } finally {
       await act(async () => {
         root.unmount();
@@ -1103,12 +1075,13 @@ describe('App UI DriveSync', () => {
     }
   });
 
-  it('opera Modo Gamer Live (perfis isolados, snapshots, kit pendrive, catálogo livre) e toggle Biblioteca Grande 32 GB', async () => {
+  it('opera Modo Gamer Live e toggle Biblioteca Grande 32 GB (IFCloud Jogos + Opções DriveSync)', async () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     const container = document.createElement('div');
     document.body.appendChild(container);
     const root = createRoot(container);
     const mockClient = createMockClient(sampleSnapshot);
+    const prevBridge = window.driveSyncDesktop;
 
     const setInputValue = (el: HTMLInputElement, value: string) => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
@@ -1118,12 +1091,12 @@ describe('App UI DriveSync', () => {
     };
 
     try {
+      // 1. Toggle Modo Biblioteca Grande (32 GB) nas Opções da pasta no DriveSync
       await act(async () => {
         root.render(<App overrideClient={mockClient} />);
       });
       await act(async () => {});
 
-      // 1. Toggle Modo Biblioteca Grande (32 GB) nas Opções da pasta
       const optionsBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
         b.textContent?.includes('Opções'),
       );
@@ -1156,125 +1129,160 @@ describe('App UI DriveSync', () => {
         }),
       );
 
-      // 2. Navega para Jogos -> sub-aba Gamer Live, Saves & Pendrive
-      const gamesBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button.nav-btn')).find((b) =>
-        b.textContent?.trim() === 'Jogos',
-      );
-      expect(gamesBtn).toBeDefined();
-      await act(async () => {
-        gamesBtn!.click();
-      });
-      await waitForText(container, 'Gamer Live, Saves & Pendrive');
+      // 2. No aplicativo distinto IFCloud: opera aba Jogos -> Gamer Live, Saves & Pendrive
+      window.driveSyncDesktop = {
+        getDaemonConnection: vi.fn(),
+        selectLocalFolder: vi.fn(),
+        selectFilesToAdd: vi.fn(),
+        selectFoldersToAdd: vi.fn(),
+        getDroppedFilePaths: vi.fn(() => []),
+        openExternalUrl: vi.fn(),
+        openPathInExplorer: vi.fn(),
+        setAutoStart: vi.fn(),
+        getPlatformInfo: () => ({ platform: 'linux', arch: 'x64' }),
+        checkForUpdates: vi.fn(),
+        installUpdate: vi.fn(),
+        onUpdateAvailable: () => () => {},
+        uninstallApp: vi.fn(),
+        getEditionInfo: vi.fn().mockResolvedValue({
+          edition: 'ifcloud',
+          appName: 'IFCloud',
+          gamesRoot: '/local/Jogos',
+          dataDir: '/local/data',
+          playerName: 'brendha',
+        }),
+      };
 
-      const gamerTab = Array.from(container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')).find(
-        (b) => b.textContent?.includes('Gamer Live, Saves & Pendrive'),
-      );
-      expect(gamerTab).toBeDefined();
-      await act(async () => {
-        gamerTab!.click();
-      });
-      await waitForText(container, 'Biblioteca Jogos (Modo até 32 GB)');
-      await waitForText(container, 'SuperTuxKart-portable.7z');
+      const ifcloudContainer = document.createElement('div');
+      document.body.appendChild(ifcloudContainer);
+      const ifcloudRoot = createRoot(ifcloudContainer);
+      try {
+        await act(async () => {
+          ifcloudRoot.render(<App overrideClient={mockClient} />);
+        });
+        await waitForText(ifcloudContainer, 'IFCloud • Sem Login');
+        await waitForText(ifcloudContainer, 'Gamer Live, Saves & Pendrive');
 
-      expect(container.textContent).toContain('Limite efetivo: 32 GB');
-      expect(container.textContent).toContain('Saves/brendha/');
-      expect(container.textContent).toContain('Saves/lucas/');
-      expect(container.textContent).toContain('Antes da fase final');
-      expect(container.textContent).toContain('SuperTuxKart');
-      expect(container.textContent).toContain('0 A.D.');
-      expect(container.textContent).toContain('RetroArch');
+        const gamerTab = Array.from(ifcloudContainer.querySelectorAll<HTMLButtonElement>('button[role="tab"]')).find(
+          (b) => b.textContent?.includes('Gamer Live, Saves & Pendrive'),
+        );
+        expect(gamerTab).toBeDefined();
+        await act(async () => {
+          gamerTab!.click();
+        });
+        await waitForText(ifcloudContainer, 'Biblioteca Jogos (Modo até 32 GB)');
+        await waitForText(ifcloudContainer, 'SuperTuxKart-portable.7z');
 
-      // 3. Ativar perfil Lucas
-      const activateBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
-        (b) => b.textContent?.trim() === 'Ativar',
-      );
-      expect(activateBtn).toBeDefined();
-      await act(async () => {
-        activateBtn!.click();
-      });
-      expect(mockClient.activateGamerProfile).toHaveBeenCalledWith('player-lucas');
+        expect(ifcloudContainer.textContent).toContain('Limite efetivo: 32 GB');
+        expect(ifcloudContainer.textContent).toContain('Saves/brendha/');
+        expect(ifcloudContainer.textContent).toContain('Saves/lucas/');
+        expect(ifcloudContainer.textContent).toContain('Antes da fase final');
+        expect(ifcloudContainer.textContent).toContain('SuperTuxKart');
+        expect(ifcloudContainer.textContent).toContain('0 A.D.');
+        expect(ifcloudContainer.textContent).toContain('RetroArch');
 
-      // 4. Criar novo perfil Sofia
-      const newProfileInput = container.querySelector<HTMLInputElement>('#gamer-new-profile-name');
-      expect(newProfileInput).not.toBeNull();
-      await act(async () => {
-        setInputValue(newProfileInput!, 'Sofia');
-      });
-      const createProfileBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
-        b.textContent?.includes('Criar perfil'),
-      );
-      expect(createProfileBtn).toBeDefined();
-      await act(async () => {
-        createProfileBtn!.click();
-      });
-      expect(mockClient.createGamerProfile).toHaveBeenCalledWith('Sofia', '#2563EB');
+        // 3. Ativar perfil Lucas
+        const activateBtn = Array.from(ifcloudContainer.querySelectorAll<HTMLButtonElement>('button')).find(
+          (b) => b.textContent?.trim() === 'Ativar',
+        );
+        expect(activateBtn).toBeDefined();
+        await act(async () => {
+          activateBtn!.click();
+        });
+        expect(mockClient.activateGamerProfile).toHaveBeenCalledWith('player-lucas');
 
-      // 5. Criar e restaurar snapshot de save
-      const snapInput = container.querySelector<HTMLInputElement>('#gamer-snapshot-label');
-      expect(snapInput).not.toBeNull();
-      await act(async () => {
-        setInputValue(snapInput!, 'Checkpoint Arena');
-      });
-      const createSnapBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
-        b.textContent?.includes('Criar snapshot'),
-      );
-      expect(createSnapBtn).toBeDefined();
-      await act(async () => {
-        createSnapBtn!.click();
-      });
-      expect(mockClient.createGamerSaveSnapshot).toHaveBeenCalledWith(
-        expect.any(String),
-        'Checkpoint Arena',
-      );
+        // 4. Criar novo perfil Sofia
+        const newProfileInput = ifcloudContainer.querySelector<HTMLInputElement>('#gamer-new-profile-name');
+        expect(newProfileInput).not.toBeNull();
+        await act(async () => {
+          setInputValue(newProfileInput!, 'Sofia');
+        });
+        const createProfileBtn = Array.from(ifcloudContainer.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+          b.textContent?.includes('Criar perfil'),
+        );
+        expect(createProfileBtn).toBeDefined();
+        await act(async () => {
+          createProfileBtn!.click();
+        });
+        expect(mockClient.createGamerProfile).toHaveBeenCalledWith('Sofia', '#2563EB');
 
-      const restoreSnapBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
-        (b) => b.textContent?.trim() === 'Restaurar',
-      );
-      expect(restoreSnapBtn).toBeDefined();
-      await act(async () => {
-        restoreSnapBtn!.click();
-      });
-      expect(mockClient.restoreGamerSaveSnapshot).toHaveBeenCalledWith(
-        'player-brendha',
-        'snap-20261127-1',
-      );
-      await waitForText(container, 'pre-restore-20261127');
+        // 5. Criar e restaurar snapshot de save
+        const snapInput = ifcloudContainer.querySelector<HTMLInputElement>('#gamer-snapshot-label');
+        expect(snapInput).not.toBeNull();
+        await act(async () => {
+          setInputValue(snapInput!, 'Checkpoint Arena');
+        });
+        const createSnapBtn = Array.from(ifcloudContainer.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+          b.textContent?.includes('Criar snapshot'),
+        );
+        expect(createSnapBtn).toBeDefined();
+        await act(async () => {
+          createSnapBtn!.click();
+        });
+        expect(mockClient.createGamerSaveSnapshot).toHaveBeenCalledWith(
+          expect.any(String),
+          'Checkpoint Arena',
+        );
 
-      // 6. Gerar Kit Pendrive Portátil
-      const usbTargetInput = container.querySelector<HTMLInputElement>('#gamer-usb-target');
-      const usbShareInput = container.querySelector<HTMLInputElement>('#gamer-usb-share');
-      expect(usbTargetInput).not.toBeNull();
-      expect(usbShareInput).not.toBeNull();
-      await act(async () => {
-        setInputValue(usbTargetInput!, '/media/PENDRIVE');
-        setInputValue(usbShareInput!, 'DS-JOGO-2026');
-      });
-      const buildKitBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
-        b.textContent?.includes('Gerar Kit Pendrive'),
-      );
-      expect(buildKitBtn).toBeDefined();
-      await act(async () => {
-        buildKitBtn!.click();
-      });
-      expect(mockClient.buildGamerUsbKit).toHaveBeenCalledWith({
-        targetDir: '/media/PENDRIVE',
-        shareCode: 'DS-JOGO-2026',
-        includeSeed: true,
-        includeSaves: true,
-      });
-      await waitForText(container, '/media/PENDRIVE/DriveSync-Gamer-Kit');
-      expect(container.textContent).toContain('Iniciar-DriveSync-Gamer.bat');
-      expect(container.textContent).toContain('drivesync-daemon');
+        const restoreSnapBtn = Array.from(ifcloudContainer.querySelectorAll<HTMLButtonElement>('button')).find(
+          (b) => b.textContent?.trim() === 'Restaurar',
+        );
+        expect(restoreSnapBtn).toBeDefined();
+        await act(async () => {
+          restoreSnapBtn!.click();
+        });
+        expect(mockClient.restoreGamerSaveSnapshot).toHaveBeenCalledWith(
+          'player-brendha',
+          'snap-20261127-1',
+        );
+        await waitForText(ifcloudContainer, 'pre-restore-20261127');
 
-      // 7. Filtro rápido do catálogo gratuito
-      const catalogSearchInput = container.querySelector<HTMLInputElement>('#gamer-catalog-search');
-      expect(catalogSearchInput).not.toBeNull();
-      await act(async () => {
-        setInputValue(catalogSearchInput!, '0 A.D.');
-      });
-      expect(container.textContent).toContain('0 A.D.');
-      expect(container.textContent).not.toContain('Corrida arcade 3D gratuita');
+        // 6. Gerar Kit Pendrive Portátil
+        const usbTargetInput = ifcloudContainer.querySelector<HTMLInputElement>('#gamer-usb-target');
+        const usbShareInput = ifcloudContainer.querySelector<HTMLInputElement>('#gamer-usb-share');
+        expect(usbTargetInput).not.toBeNull();
+        expect(usbShareInput).not.toBeNull();
+        await act(async () => {
+          setInputValue(usbTargetInput!, '/media/PENDRIVE');
+          setInputValue(usbShareInput!, 'DS-JOGO-2026');
+        });
+        const buildKitBtn = Array.from(ifcloudContainer.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+          b.textContent?.includes('Gerar Kit Pendrive'),
+        );
+        expect(buildKitBtn).toBeDefined();
+        await act(async () => {
+          buildKitBtn!.click();
+        });
+        expect(mockClient.buildGamerUsbKit).toHaveBeenCalledWith({
+          targetDir: '/media/PENDRIVE',
+          shareCode: 'DS-JOGO-2026',
+          includeSeed: true,
+          includeSaves: true,
+        });
+        await waitForText(ifcloudContainer, '/media/PENDRIVE/DriveSync-Gamer-Kit');
+        expect(ifcloudContainer.textContent).toContain('Iniciar-DriveSync-Gamer.bat');
+        expect(ifcloudContainer.textContent).toContain('drivesync-daemon');
+
+        // 7. Filtro rápido do catálogo gratuito
+        const catalogSearchInput = ifcloudContainer.querySelector<HTMLInputElement>('#gamer-catalog-search');
+        expect(catalogSearchInput).not.toBeNull();
+        await act(async () => {
+          setInputValue(catalogSearchInput!, '0 A.D.');
+        });
+        expect(ifcloudContainer.textContent).toContain('0 A.D.');
+        expect(ifcloudContainer.textContent).not.toContain('Corrida arcade 3D gratuita');
+      } finally {
+        await act(async () => {
+          ifcloudRoot.unmount();
+        });
+        ifcloudContainer.remove();
+      }
     } finally {
+      if (prevBridge) {
+        window.driveSyncDesktop = prevBridge;
+      } else {
+        delete window.driveSyncDesktop;
+      }
       await act(async () => {
         root.unmount();
       });

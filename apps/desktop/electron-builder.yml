@@ -22,7 +22,7 @@ win:
     - from: resources/bin/win
       to: bin
       filter:
-        - '**/*'
+        - 'drivesyncd*'
   target:
     - target: nsis
       arch:
@@ -56,7 +56,7 @@ mac:
     - from: resources/bin/mac
       to: bin
       filter:
-        - '**/*'
+        - 'drivesyncd*'
   target:
     - target: dmg
       arch:
@@ -76,7 +76,7 @@ linux:
     - from: resources/bin/linux
       to: bin
       filter:
-        - '**/*'
+        - 'drivesyncd*'
   category: Utility;Network;FileTransfer
   maintainer: DriveSync <contato@drivesync.local>
   synopsis: Sincronização simples com Google Drive e Drive Master
