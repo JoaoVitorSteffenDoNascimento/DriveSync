@@ -5,7 +5,7 @@
   "license": "MIT",
   "author": "DriveSync <joaovitorsteffendonascimento@gmail.com>",
   "homepage": "https://joaovitorsteffendonascimento.github.io/DriveSync/",
-  "description": "Interface desktop simples do DriveSync para Windows 10/11 e Linux",
+  "description": "Interface desktop simples do DriveSync para Linux, Windows 10/11 e macOS",
   "main": "dist-electron/main.js",
   "scripts": {
     "dev": "vite",
