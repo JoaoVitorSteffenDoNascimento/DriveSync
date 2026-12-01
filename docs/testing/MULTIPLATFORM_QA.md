@@ -61,6 +61,7 @@ Este documento registra a auditoria da suíte de testes existente e a estratégi
 
 ## 4. Suítes Implementadas e Dívida Técnica Residual
 
-- **P0 (Crítico — Entregue):** `internal/api/security_test.go`, testes de conflito LWW sem sobrescrita + MD5 + `-race` em `integrity_ignore_test.go`, matriz `.github/workflows/ci.yml` + `test:cross-platform` + `npm run lint`.
+- **P0 (Crítico — Entregue):** `internal/api/security_test.go`, testes de conflito LWW sem sobrescrita + MD5 + `-race` em `integrity_ignore_test.go`, matriz `.github/workflows/ci.yml` + `test:cross-platform` + `npm run lint`, redação automática em `config.LogPrintf`/`LogFatalf`.
 - **P1 (Alto — Entregue):** `internal/config/portability_test.go` (regras Windows/NFC-NFD/case), `internal/config/env_test.go` (`GetEnvTrimmed`/`RedactSecrets`), `internal/db/store_test.go`, `internal/watcher/watcher_test.go`, `internal/drive/throttle_test.go`.
-- **Dívida Técnica Residual:** arquivos monolíticos sem cobertura unitária, execução de `test_native_client.py` em Xvfb no CI e adoção futura de `log/slog`/linters opcionais estão documentados em [`TECHNICAL_DEBT.md`](TECHNICAL_DEBT.md).
+- **P2 (Médio — Entregue no Motor Go):** cobertura fechada em **100% dos 14 pacotes `internal/*`** com adição de `daemon/run_test.go`, `legacy/waybar_test.go` e `presence/presence_test.go` rodando sob `-race`.
+- **Dívida Técnica Residual:** arquivos monolíticos sem testes de caracterização completos, execução de `test_native_client.py` em Xvfb no CI e adoção futura de `log/slog`/linters opcionais estão documentados em [`TECHNICAL_DEBT.md`](TECHNICAL_DEBT.md).
