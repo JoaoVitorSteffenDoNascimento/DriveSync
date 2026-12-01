@@ -19,7 +19,7 @@ func WriteWaybarStatus(enabled bool, status string, errorsCount int, message str
 	if err := os.MkdirAll(stateDir, 0o755); err != nil {
 		return
 	}
-	target := os.Getenv("NUVEM_STATUS_FILE")
+	target := os.Getenv(config.EnvNuvemStatusFile)
 	if target == "" {
 		target = filepath.Join(stateDir, "nuvem-status.json")
 	}

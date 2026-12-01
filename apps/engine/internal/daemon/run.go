@@ -85,20 +85,20 @@ func Run(opts Options) {
 	if strings.TrimSpace(opts.BinaryName) == "" {
 		opts.BinaryName = "drivesyncd"
 	}
-	if strings.TrimSpace(os.Getenv("DRIVESYNC_EDITION")) == "" && strings.TrimSpace(opts.DefaultEdition) != "" {
-		_ = os.Setenv("DRIVESYNC_EDITION", opts.DefaultEdition)
+	if config.GetEnvTrimmed(config.EnvEdition) == "" && strings.TrimSpace(opts.DefaultEdition) != "" {
+		_ = os.Setenv(config.EnvEdition, opts.DefaultEdition)
 	}
-	edition := strings.ToLower(strings.TrimSpace(os.Getenv("DRIVESYNC_EDITION")))
+	edition := strings.ToLower(config.GetEnvTrimmed(config.EnvEdition))
 	isIFCloud := edition == "ifcloud"
-	if isIFCloud && strings.TrimSpace(os.Getenv("DRIVESYNC_APP_NAME")) == "" {
-		_ = os.Setenv("DRIVESYNC_APP_NAME", "IFCloud")
+	if isIFCloud && config.GetEnvTrimmed(config.EnvAppName) == "" {
+		_ = os.Setenv(config.EnvAppName, "IFCloud")
 	}
 
 	autoHW := netstream.DetectHardwareProfile()
-	if os.Getenv("GOMEMLIMIT") == "" {
+	if os.Getenv(config.EnvGoMemLimit) == "" {
 		debug.SetMemoryLimit(autoHW.GoMemLimitMB << 20)
 	}
-	if os.Getenv("GOGC") == "" {
+	if os.Getenv(config.EnvGoGC) == "" {
 		debug.SetGCPercent(autoHW.GOGC)
 	}
 
@@ -115,7 +115,7 @@ func Run(opts Options) {
 	}
 
 	if *dataDirFlag != "" {
-		_ = os.Setenv("DRIVESYNC_DATA_DIR", *dataDirFlag)
+		_ = os.Setenv(config.EnvDataDir, *dataDirFlag)
 	}
 	dataDir, err := config.DataDir()
 	if err != nil {
@@ -133,10 +133,10 @@ func Run(opts Options) {
 	initialSettings, _ := store.GetSettings()
 	if initialSettings.MemoryProfile != "" && initialSettings.MemoryProfile != "auto" {
 		tuned := netstream.SelectHardwareProfile(autoHW.CPUCores, autoHW.TotalRAMMB, initialSettings.MemoryProfile)
-		if os.Getenv("GOMEMLIMIT") == "" {
+		if os.Getenv(config.EnvGoMemLimit) == "" {
 			debug.SetMemoryLimit(tuned.GoMemLimitMB << 20)
 		}
-		if os.Getenv("GOGC") == "" {
+		if os.Getenv(config.EnvGoGC) == "" {
 			debug.SetGCPercent(tuned.GOGC)
 		}
 	}
@@ -255,7 +255,7 @@ func Run(opts Options) {
 
 	effectiveToken := *tokenFlag
 	if effectiveToken == "" {
-		effectiveToken = os.Getenv("DRIVESYNC_TOKEN")
+		effectiveToken = os.Getenv(config.EnvToken)
 	}
 	if effectiveToken == "" && *autoTokenFlag {
 		effectiveToken = randomHexToken(24)
@@ -271,13 +271,13 @@ func Run(opts Options) {
 	apiSrv.SetDiagnosticsMeta(dbPath, startTime)
 
 	// Modo Plug & Play IFCloud: apenas quando o daemon roda como IFCloud ou recebe IFCLOUD_PUBLIC_FOLDER_ID explícito.
-	pubFolderID := strings.TrimSpace(os.Getenv("IFCLOUD_PUBLIC_FOLDER_ID"))
+	pubFolderID := config.GetEnvTrimmed(config.EnvIFCloudPublicFolderID)
 	if pubFolderID == "" && isIFCloud {
 		pubFolderID = strings.TrimSpace(opts.DefaultPublicFolderID)
 	}
 	if pubFolderID != "" {
-		gamesRoot := strings.TrimSpace(os.Getenv("IFCLOUD_GAMES_ROOT"))
-		playerName := strings.TrimSpace(os.Getenv("IFCLOUD_PLAYER_NAME"))
+		gamesRoot := config.GetEnvTrimmed(config.EnvIFCloudGamesRoot)
+		playerName := config.GetEnvTrimmed(config.EnvIFCloudPlayerName)
 		if playerName == "" {
 			playerName = "Jogador"
 		}
@@ -310,7 +310,7 @@ func Run(opts Options) {
 					return
 				}
 				knownSized := make(map[string]struct{})
-				if catPath := strings.TrimSpace(os.Getenv("IFCLOUD_CATALOG_PATH")); catPath != "" {
+				if catPath := config.GetEnvTrimmed(config.EnvIFCloudCatalogPath); catPath != "" {
 					if f, err := os.Open(catPath); err == nil {
 						var rdr *gzip.Reader
 						var dec *json.Decoder

@@ -853,7 +853,7 @@ func (m *Manager) NotifyAsync(eventType, title, body string) {
 // --- Rclone Auto Discovery (sem expor tokens) ---
 
 func resolveRcloneConfPath() string {
-	if override := strings.TrimSpace(os.Getenv("RCLONE_CONFIG")); override != "" {
+	if override := config.GetEnvTrimmed(config.EnvRcloneConfig); override != "" {
 		return override
 	}
 	if cfgDir, err := os.UserConfigDir(); err == nil {

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"io/fs"
 	"net/http"
-	"os"
 	"path"
 	"runtime"
 	"strings"
@@ -43,11 +42,11 @@ func (s *Server) registerWebUIRoutes(mux *http.ServeMux) {
 		tokJSON, _ := json.Marshal(s.token)
 		platJSON, _ := json.Marshal(runtime.GOOS)
 		archJSON, _ := json.Marshal(runtime.GOARCH)
-		edition := strings.ToLower(strings.TrimSpace(os.Getenv("DRIVESYNC_EDITION")))
+		edition := strings.ToLower(config.GetEnvTrimmed(config.EnvEdition))
 		if edition == "" {
 			edition = "drivesync"
 		}
-		appName := strings.TrimSpace(os.Getenv("DRIVESYNC_APP_NAME"))
+		appName := config.GetEnvTrimmed(config.EnvAppName)
 		if appName == "" {
 			if edition == "ifcloud" {
 				appName = "IFCloud"
@@ -57,9 +56,9 @@ func (s *Server) registerWebUIRoutes(mux *http.ServeMux) {
 		}
 		editionJSON, _ := json.Marshal(edition)
 		appNameJSON, _ := json.Marshal(appName)
-		gamesRootJSON, _ := json.Marshal(strings.TrimSpace(os.Getenv("IFCLOUD_GAMES_ROOT")))
-		dataDirJSON, _ := json.Marshal(strings.TrimSpace(os.Getenv("DRIVESYNC_DATA_DIR")))
-		playerNameJSON, _ := json.Marshal(strings.TrimSpace(os.Getenv("IFCLOUD_PLAYER_NAME")))
+		gamesRootJSON, _ := json.Marshal(config.GetEnvTrimmed(config.EnvIFCloudGamesRoot))
+		dataDirJSON, _ := json.Marshal(config.GetEnvTrimmed(config.EnvDataDir))
+		playerNameJSON, _ := json.Marshal(config.GetEnvTrimmed(config.EnvIFCloudPlayerName))
 		verJSON, _ := json.Marshal(config.AppVersion)
 		js := `(function(){
   if (window.driveSyncDesktop) return;
