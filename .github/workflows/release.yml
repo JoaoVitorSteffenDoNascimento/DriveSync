@@ -48,11 +48,17 @@ jobs:
           DRIVESYNC_GOOGLE_CLIENT_ID: ${{ secrets.DRIVESYNC_GOOGLE_CLIENT_ID }}
           DRIVESYNC_GOOGLE_CLIENT_SECRET: ${{ secrets.DRIVESYNC_GOOGLE_CLIENT_SECRET }}
         run: |
-          bash packaging/scripts/build-engine.sh current
           npm run build --workspace=@drivesync/shared
           npm run build --workspace=@drivesync/desktop
+          bash packaging/scripts/build-engine.sh current
           cd apps/desktop
           npx electron-builder --config electron-builder.yml --linux --publish never
+
+      - name: Upload Web UI dist
+        uses: actions/upload-artifact@v4
+        with:
+          name: webui-dist
+          path: apps/desktop/dist
 
       - name: Upload Linux installers
         uses: actions/upload-artifact@v4
@@ -87,18 +93,19 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build Go engine for Windows
+      - name: Build Desktop UI & Go engine for Windows
         shell: bash
         env:
           DRIVESYNC_GOOGLE_CLIENT_ID: ${{ secrets.DRIVESYNC_GOOGLE_CLIENT_ID }}
           DRIVESYNC_GOOGLE_CLIENT_SECRET: ${{ secrets.DRIVESYNC_GOOGLE_CLIENT_SECRET }}
-        run: bash packaging/scripts/build-engine.sh windows
+        run: |
+          npm run build --workspace=@drivesync/shared
+          npm run build --workspace=@drivesync/desktop
+          bash packaging/scripts/build-engine.sh windows
 
       - name: Build Windows NSIS, MSI & Portable packages
         shell: bash
         run: |
-          npm run build --workspace=@drivesync/shared
-          npm run build --workspace=@drivesync/desktop
           cd apps/desktop
           npx electron-builder --config electron-builder.yml --win --publish never
 
@@ -133,18 +140,19 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build Go engine for macOS (arm64 + amd64 universal)
+      - name: Build Desktop UI & Go engine for macOS (arm64 + amd64 universal)
         env:
           DRIVESYNC_GOOGLE_CLIENT_ID: ${{ secrets.DRIVESYNC_GOOGLE_CLIENT_ID }}
           DRIVESYNC_GOOGLE_CLIENT_SECRET: ${{ secrets.DRIVESYNC_GOOGLE_CLIENT_SECRET }}
-        run: bash packaging/scripts/build-engine.sh macos
+        run: |
+          npm run build --workspace=@drivesync/shared
+          npm run build --workspace=@drivesync/desktop
+          bash packaging/scripts/build-engine.sh macos
 
       - name: Build macOS DMG & ZIP installers
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: |
-          npm run build --workspace=@drivesync/shared
-          npm run build --workspace=@drivesync/desktop
           cd apps/desktop
           npx electron-builder --config electron-builder.yml --mac --arm64 --x64 --publish never
 
@@ -191,6 +199,11 @@ jobs:
           DRIVESYNC_GOOGLE_CLIENT_ID: ${{ secrets.DRIVESYNC_GOOGLE_CLIENT_ID }}
           DRIVESYNC_GOOGLE_CLIENT_SECRET: ${{ secrets.DRIVESYNC_GOOGLE_CLIENT_SECRET }}
         run: |
+          if [[ -d dist-release/webui-dist ]]; then
+            mkdir -p apps/desktop/dist
+            cp -R dist-release/webui-dist/. apps/desktop/dist/
+            rm -rf dist-release/webui-dist
+          fi
           bash packaging/scripts/build-engine.sh all
           mkdir -p apps/desktop/release
           for f in DriveSync-Portable-Windows-x64.exe DriveSync-macOS-arm64.zip DriveSync-macOS-x64.zip; do
@@ -220,7 +233,7 @@ jobs:
       - name: Flatten release assets
         run: |
           mkdir -p upload-assets
-          find dist-release -type f -exec cp -v {} upload-assets/ \;
+          find dist-release/installers-* -type f -exec cp -v {} upload-assets/ \;
           if [ -f IFCloud-USB-Kit.zip ]; then
             cp -v IFCloud-USB-Kit.zip upload-assets/IFCloud-USB-Kit.zip
           fi

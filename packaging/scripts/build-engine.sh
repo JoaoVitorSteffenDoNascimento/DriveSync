@@ -11,6 +11,25 @@ TARGET="${1:-current}"
 
 mkdir -p "$OUT_DESKTOP_BIN" "$OUT_ENGINE_BIN"
 
+sync_webui_dist() {
+  local desktop_dist="$REPO_ROOT/apps/desktop/dist"
+  local webui_dist="$ENGINE_DIR/internal/api/webui/dist"
+  if [[ -f "$desktop_dist/index.html" ]]; then
+    echo "[build-engine] Sincronizando webui/dist a partir de apps/desktop/dist..."
+    rm -rf "$webui_dist"
+    mkdir -p "$webui_dist"
+    cp -R "$desktop_dist/." "$webui_dist/"
+  elif [[ ! -f "$webui_dist/index.html" ]]; then
+    echo "[build-engine] Criando placeholder mínimo em internal/api/webui/dist..."
+    mkdir -p "$webui_dist"
+    cat > "$webui_dist/index.html" <<'HTML'
+<!doctype html><html><meta charset="utf-8"><title>IFCloud</title><body>Motor ativo.</body></html>
+HTML
+  fi
+}
+
+sync_webui_dist
+
 build_target() {
   local goos="$1"
   local goarch="$2"

@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"io/fs"
 	"net/http"
+	"os"
 	"path"
 	"runtime"
 	"strings"
+
+	"github.com/brendha/drivesync/engine/internal/config"
 )
 
 //go:embed all:webui/dist
@@ -24,6 +27,24 @@ func (s *Server) registerWebUIRoutes(mux *http.ServeMux) {
 		tokJSON, _ := json.Marshal(s.token)
 		platJSON, _ := json.Marshal(runtime.GOOS)
 		archJSON, _ := json.Marshal(runtime.GOARCH)
+		edition := strings.ToLower(strings.TrimSpace(os.Getenv("DRIVESYNC_EDITION")))
+		if edition == "" {
+			edition = "drivesync"
+		}
+		appName := strings.TrimSpace(os.Getenv("DRIVESYNC_APP_NAME"))
+		if appName == "" {
+			if edition == "ifcloud" {
+				appName = "IFCloud"
+			} else {
+				appName = "DriveSync"
+			}
+		}
+		editionJSON, _ := json.Marshal(edition)
+		appNameJSON, _ := json.Marshal(appName)
+		gamesRootJSON, _ := json.Marshal(strings.TrimSpace(os.Getenv("IFCLOUD_GAMES_ROOT")))
+		dataDirJSON, _ := json.Marshal(strings.TrimSpace(os.Getenv("DRIVESYNC_DATA_DIR")))
+		playerNameJSON, _ := json.Marshal(strings.TrimSpace(os.Getenv("IFCLOUD_PLAYER_NAME")))
+		verJSON, _ := json.Marshal(config.AppVersion)
 		js := `(function(){
   if (window.driveSyncDesktop) return;
   var tok = ` + string(tokJSON) + `;
@@ -41,7 +62,8 @@ func (s *Server) registerWebUIRoutes(mux *http.ServeMux) {
     openPathInExplorer: async function(){},
     setAutoStart: async function(){},
     getPlatformInfo: function(){ return { platform: ` + string(platJSON) + `, arch: ` + string(archJSON) + ` }; },
-    checkForUpdates: async function(){ return { hasUpdate: false, currentVersion: '0.8.0', latestVersion: '0.8.0' }; },
+    getEditionInfo: async function(){ return { edition: ` + string(editionJSON) + `, appName: ` + string(appNameJSON) + `, gamesRoot: ` + string(gamesRootJSON) + `, dataDir: ` + string(dataDirJSON) + `, playerName: ` + string(playerNameJSON) + ` }; },
+    checkForUpdates: async function(){ return { hasUpdate: false, currentVersion: ` + string(verJSON) + `, latestVersion: ` + string(verJSON) + ` }; },
     installUpdate: async function(){ return { started: false, mode: 'web', detail: 'Atualize pelo instalador do DriveSync.' }; },
     onUpdateAvailable: function(){ return function(){}; },
     uninstallApp: async function(){ return { started: false, detail: 'Remova a pasta de instalação do DriveSync.' }; }
