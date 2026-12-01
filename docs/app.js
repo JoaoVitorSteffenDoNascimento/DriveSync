@@ -98,8 +98,6 @@ const PLATFORM_ASSETS = {
     cardKey: 'usb',
     filename: 'IFCloud-USB-Kit.zip',
     baseLabel: 'Multiplataforma (Linux, Windows e macOS) | Kit Pendrive Plug & Play',
-    // Fixado na release dedicada do IFCloud (não segue a "latest" do DriveSync)
-    pinned: true,
     match: (name) => /ifcloud.*usb.*kit.*\.zip$/i.test(name),
   },
   'android-apk': {
