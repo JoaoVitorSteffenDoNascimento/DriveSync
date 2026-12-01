@@ -25,3 +25,11 @@ apps/desktop/resources/bin/
 *.db-wal
 .vault.key
 *.dsvault
+
+# Build embutido da Web UI, cobertura e metadados locais de SO/IDE
+apps/engine/internal/api/webui/dist/
+coverage/
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
