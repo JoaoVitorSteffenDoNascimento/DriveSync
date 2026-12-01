@@ -95,6 +95,45 @@ function stripCodeBlocks(markdown) {
   return withoutFenced.replace(/`[^`\r\n]*`/g, '');
 }
 
+function githubSlug(heading) {
+  return heading
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/<[^>]+>/g, '')
+    .replace(/[*_~`]/g, '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\p{M} _-]/gu, '')
+    .replace(/ /g, '-');
+}
+
+function collectAnchors(rawMarkdown) {
+  const withoutFenced = rawMarkdown.replace(/```[\s\S]*?```/g, '');
+  const anchors = new Set();
+  const counts = new Map();
+
+  for (const line of withoutFenced.split(/\r?\n/)) {
+    const m = /^#{1,6}\s+(.+?)\s*#*\s*$/.exec(line);
+    if (m) {
+      const base = githubSlug(m[1]);
+      if (base) {
+        const count = counts.get(base) || 0;
+        const slug = count === 0 ? base : `${base}-${count}`;
+        counts.set(base, count + 1);
+        anchors.add(slug);
+      }
+    }
+  }
+
+  // Suporta também âncoras HTML explícitas (<a id="..."> ou <h1 id="...">)
+  const idRegex = /\bid\s*=\s*["']([^"']+)["']/g;
+  let idMatch;
+  while ((idMatch = idRegex.exec(withoutFenced)) !== null) {
+    anchors.add(idMatch[1].toLowerCase());
+  }
+
+  return anchors;
+}
+
 function checkDocs() {
   const missingGovernance = REQUIRED_GOVERNANCE_FILES.filter(
     (rel) => !fs.existsSync(path.join(REPO_ROOT, rel)),
@@ -109,49 +148,88 @@ function checkDocs() {
     ...collectMarkdownFiles(path.join(REPO_ROOT, 'docs')),
   ];
 
+  const anchorsCache = new Map();
+  const getAnchors = (filePath) => {
+    const key = path.resolve(filePath);
+    if (!anchorsCache.has(key)) {
+      anchorsCache.set(key, collectAnchors(fs.readFileSync(key, 'utf8')));
+    }
+    return anchorsCache.get(key);
+  };
+
+  for (const mdFile of mdFiles) {
+    getAnchors(mdFile);
+  }
+
   const brokenLinks = [];
   const linkRegex = /\[[^\]]*\]\(([^)]+)\)/g;
+  const htmlImgRegex = /<img\b[^>]*\bsrc\s*=\s*["']([^"']+)["'][^>]*>/gi;
+  const htmlHrefRegex = /<a\b[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*>/gi;
+
+  const validateTarget = (sourceFile, rawTarget) => {
+    let target = rawTarget.trim();
+    if (!target) return;
+    if (target.startsWith('<') && target.endsWith('>')) {
+      target = target.slice(1, -1).trim();
+    }
+    const spaceIdx = target.search(/\s+"/);
+    if (spaceIdx !== -1) {
+      target = target.slice(0, spaceIdx).trim();
+    }
+    if (/^(https?:|mailto:|file:|data:)/i.test(target)) {
+      return;
+    }
+
+    const relFromRoot = path.relative(REPO_ROOT, sourceFile);
+    if (target.startsWith('#')) {
+      const slug = decodeURIComponent(target.slice(1)).toLowerCase();
+      if (slug && !getAnchors(sourceFile).has(slug)) {
+        brokenLinks.push(`${relFromRoot} -> ${target} (âncora ausente)`);
+      }
+      return;
+    }
+
+    const hashIdx = target.indexOf('#');
+    const filePart = hashIdx === -1 ? target : target.slice(0, hashIdx);
+    const anchorPart = hashIdx === -1 ? '' : decodeURIComponent(target.slice(hashIdx + 1)).toLowerCase();
+    if (!filePart) return;
+
+    const resolved = path.resolve(path.dirname(sourceFile), filePart);
+    if (!fs.existsSync(resolved)) {
+      brokenLinks.push(`${relFromRoot} -> ${target}`);
+      return;
+    }
+    if (anchorPart && resolved.endsWith('.md') && fs.statSync(resolved).isFile()) {
+      if (!getAnchors(resolved).has(anchorPart)) {
+        brokenLinks.push(`${relFromRoot} -> ${target} (âncora #${anchorPart} ausente em ${path.relative(REPO_ROOT, resolved)})`);
+      }
+    }
+  };
 
   for (const mdFile of mdFiles) {
     const raw = fs.readFileSync(mdFile, 'utf8');
     const clean = stripCodeBlocks(raw);
-    const relFromRoot = path.relative(REPO_ROOT, mdFile);
     let match;
     while ((match = linkRegex.exec(clean)) !== null) {
-      let target = match[1].trim();
-      if (!target) continue;
-      if (target.startsWith('<') && target.endsWith('>')) {
-        target = target.slice(1, -1).trim();
-      }
-      // Ignora título opcional após espaço em links Markdown padrão [txt](path "title")
-      const spaceIdx = target.search(/\s+"/);
-      if (spaceIdx !== -1) {
-        target = target.slice(0, spaceIdx).trim();
-      }
-      if (
-        target.startsWith('#') ||
-        /^(https?:|mailto:|file:|data:)/i.test(target)
-      ) {
-        continue;
-      }
-      const noAnchor = target.split('#')[0];
-      if (!noAnchor) continue;
-      const resolved = path.resolve(path.dirname(mdFile), noAnchor);
-      if (!fs.existsSync(resolved)) {
-        brokenLinks.push(`${relFromRoot} -> ${target}`);
-      }
+      validateTarget(mdFile, match[1]);
+    }
+    while ((match = htmlImgRegex.exec(clean)) !== null) {
+      validateTarget(mdFile, match[1]);
+    }
+    while ((match = htmlHrefRegex.exec(clean)) !== null) {
+      validateTarget(mdFile, match[1]);
     }
   }
 
   if (brokenLinks.length > 0) {
-    console.error('[check-standards] Links Markdown quebrados encontrados:');
+    console.error('[check-standards] Links, âncoras ou imagens Markdown quebradas encontradas:');
     for (const item of brokenLinks) {
       console.error(`  - ${item}`);
     }
     process.exit(1);
   }
 
-  console.log(`[check-standards] --docs OK (${mdFiles.length} arquivos Markdown verificados, 0 links quebrados).`);
+  console.log(`[check-standards] --docs OK (${mdFiles.length} arquivos Markdown verificados, 0 links/âncoras/imagens quebradas).`);
 }
 
 function checkVet() {
