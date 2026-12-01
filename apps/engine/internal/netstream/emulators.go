@@ -779,16 +779,20 @@ func applyGPUHybridEnv(baseEnv []string, gpu GPUCapabilities) []string {
 // e arquitetura do executável (PE32 32-bit vs PE32+ 64-bit), além de overrides (n,b) para DLLs locais.
 func prepareWineEnvForTarget(wineBin, targetExe, gameDir string, baseEnv []string) []string {
 	gpu := DetectGPUCapabilities()
+	return prepareWineEnvWithGPU(wineBin, targetExe, gameDir, runtime.GOOS, gpu, baseEnv)
+}
+
+func prepareWineEnvWithGPU(wineBin, targetExe, gameDir, targetOS string, gpu GPUCapabilities, baseEnv []string) []string {
 	env := applyGPUHybridEnv(baseEnv, gpu)
 
-	if runtime.GOOS == "windows" {
+	if targetOS == "windows" {
 		return env
 	}
 
 	prefix := getEnvValue(env, "WINEPREFIX")
 	if prefix == "" {
 		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			if runtime.GOOS == "darwin" {
+			if targetOS == "darwin" {
 				prefix = filepath.Join(home, "Library", "Application Support", "DriveSync", "wineprefix")
 			} else {
 				prefix = filepath.Join(home, ".local", "share", "drivesync", "wineprefix")
@@ -808,7 +812,7 @@ func prepareWineEnvForTarget(wineBin, targetExe, gameDir string, baseEnv []strin
 		env = setEnvValue(env, "FNA3D_FORCE_DRIVER", "OpenGL")
 	}
 	useOpenGLFallback := !gpu.HasVulkan || gpu.IsSoftwareRenderer || gpu.RecommendedWineD3D == "gl"
-	if runtime.GOOS == "linux" {
+	if targetOS == "linux" {
 		if getEnvValue(env, "WINEESYNC") == "" {
 			env = setEnvValue(env, "WINEESYNC", "1")
 		}
@@ -859,7 +863,7 @@ func prepareWineEnvForTarget(wineBin, targetExe, gameDir string, baseEnv []strin
 		if getEnvValue(env, "WINE_D3D_CONFIG") == "" {
 			env = setEnvValue(env, "WINE_D3D_CONFIG", "renderer=gl")
 		}
-		if runtime.GOOS == "linux" && getEnvValue(env, "mesa_glthread") == "" {
+		if targetOS == "linux" && getEnvValue(env, "mesa_glthread") == "" {
 			env = setEnvValue(env, "mesa_glthread", "true")
 		}
 	}
