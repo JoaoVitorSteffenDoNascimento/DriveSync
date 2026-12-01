@@ -13,7 +13,7 @@ const (
 	QuarantineDirName = ".DriveSync-Quarentena"
 	DefaultBranchName = "main"
 	MinMainMergeVotes = 3
-	AppVersion        = "0.8.0"
+	AppVersion        = "0.8.1"
 )
 
 type FolderKind string

@@ -20,6 +20,7 @@ export type AppNavTab =
   | 'folders'
   | 'graph'
   | 'games'
+  | 'emulators'
   | 'stream'
   | 'tools'
   | 'services'

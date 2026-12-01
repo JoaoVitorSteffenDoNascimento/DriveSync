@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
+  Cpu,
   Cloud,
   CloudDownload,
   FolderSync,
@@ -30,6 +31,7 @@ import {
 import { DaemonClient } from './api/daemonClient';
 import type { AppNavTab } from './components/CommandPalette';
 import { FoldersPage } from './pages/FoldersPage';
+import type { EditionInfo } from './types/global';
 
 // Lazy loading das telas secundárias e modais pesados para reduzir RAM e acelerar abertura
 const ConnectFolderWizard = lazy(() =>
@@ -59,6 +61,12 @@ const SettingsPage = lazy(() =>
 const StreamPage = lazy(() =>
   import('./pages/StreamPage').then((m) => ({ default: m.StreamPage })),
 );
+const EmulatorsPage = lazy(() =>
+  import('./pages/EmulatorsPage').then((m) => ({ default: m.EmulatorsPage })),
+);
+const IFCloudSettingsPage = lazy(() =>
+  import('./pages/IFCloudSettingsPage').then((m) => ({ default: m.IFCloudSettingsPage })),
+);
 const ToolsPage = lazy(() =>
   import('./pages/ToolsPage').then((m) => ({ default: m.ToolsPage })),
 );
@@ -74,6 +82,38 @@ export const App: React.FC<{ overrideClient?: DaemonClient }> = ({ overrideClien
   const [snapshot, setSnapshot] = useState<DaemonSnapshot | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [tab, setTab] = useState<AppNavTab>('folders');
+  const [edition, setEdition] = useState<EditionInfo | null>(null);
+  const [editionReady, setEditionReady] = useState<boolean>(
+    () => !window.driveSyncDesktop?.getEditionInfo,
+  );
+  const isIFCloud = edition?.edition === 'ifcloud';
+  const appName = edition?.appName || 'DriveSync';
+
+  // Detecta a edição (IFCloud = UI leve só com Jogos, Emuladores e Configurações)
+  useEffect(() => {
+    let cancelled = false;
+    const getter = window.driveSyncDesktop?.getEditionInfo;
+    if (!getter) {
+      setEditionReady(true);
+      return undefined;
+    }
+    void getter()
+      .then((info) => {
+        if (cancelled || !info) return;
+        setEdition(info);
+        if (info.edition === 'ifcloud') {
+          setTab('games');
+          document.title = `${info.appName} — Jogos`;
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setEditionReady(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const [graphFolderId, setGraphFolderId] = useState<string | undefined>(undefined);
   const [activityTab, setActivityTab] = useState<'activity' | 'blocked_4gb' | 'blocked_sender'>('activity');
   const [showWizard, setShowWizard] = useState(false);
@@ -148,16 +188,18 @@ export const App: React.FC<{ overrideClient?: DaemonClient }> = ({ overrideClien
   }, [updateInfo]);
 
   useEffect(() => {
+    if (!editionReady || isIFCloud) return undefined;
     void checkUpdates(false);
     if (!window.driveSyncDesktop?.onUpdateAvailable) return undefined;
     return window.driveSyncDesktop.onUpdateAvailable((info) => {
       setUpdateInfo(info);
     });
-  }, [checkUpdates]);
+  }, [checkUpdates, editionReady, isIFCloud]);
 
   // Atalho global Ctrl+K / Cmd+K para abrir Paleta de Comandos
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (isIFCloud) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setShowPalette((open) => !open);
@@ -165,7 +207,7 @@ export const App: React.FC<{ overrideClient?: DaemonClient }> = ({ overrideClien
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [isIFCloud]);
 
   useEffect(() => {
     if (overrideClient) {
@@ -299,7 +341,7 @@ export const App: React.FC<{ overrideClient?: DaemonClient }> = ({ overrideClien
     return (
       <div className="content" style={{ margin: '48px auto' }}>
         <div className="card">
-          <h2 style={{ marginTop: 0 }}>Conectando ao motor do DriveSync...</h2>
+          <h2 style={{ marginTop: 0 }}>Conectando ao motor do {appName}...</h2>
           <p style={{ color: 'var(--text-muted)' }}>{loadError}</p>
           <button type="button" className="btn btn-primary" onClick={() => void refresh()}>
             Tentar novamente
@@ -309,10 +351,10 @@ export const App: React.FC<{ overrideClient?: DaemonClient }> = ({ overrideClien
     );
   }
 
-  if (!client || !snapshot) {
+  if (!client || !snapshot || !editionReady) {
     return (
       <div className="content" style={{ margin: '48px auto' }}>
-        <div className="card">Carregando DriveSync...</div>
+        <div className="card">Carregando {appName}...</div>
       </div>
     );
   }
@@ -325,10 +367,45 @@ export const App: React.FC<{ overrideClient?: DaemonClient }> = ({ overrideClien
             <Cloud size={19} />
           </div>
           <div>
-            <div className="brand-title">DriveSync</div>
-            <div className="brand-sub">Simples e seguro • v{APP_VERSION}</div>
+            <div className="brand-title">{appName}</div>
+            <div className="brand-sub">
+              {isIFCloud ? `Jogos Plug & Play • v${APP_VERSION}` : `Simples e seguro • v${APP_VERSION}`}
+            </div>
           </div>
         </div>
+
+        {isIFCloud ? (
+          <>
+            <button
+              type="button"
+              className={`nav-btn ${tab === 'games' ? 'active' : ''}`}
+              onClick={() => setTab('games')}
+            >
+              <Gamepad2 size={17} /> Jogos
+            </button>
+            <button
+              type="button"
+              className={`nav-btn ${tab === 'emulators' ? 'active' : ''}`}
+              onClick={() => setTab('emulators')}
+            >
+              <Cpu size={17} /> Emuladores
+            </button>
+            <button
+              type="button"
+              className={`nav-btn ${tab === 'settings' ? 'active' : ''}`}
+              onClick={() => setTab('settings')}
+            >
+              <Settings size={17} /> Configurações
+            </button>
+            <div className="sidebar-footer">
+              <div>
+                <strong>Modo:</strong> Jogos Plug &amp; Play
+              </div>
+              <div style={{ marginTop: 4 }}>Nuvem pública ativa</div>
+            </div>
+          </>
+        ) : (
+          <>
 
         <button
           type="button"
@@ -412,6 +489,8 @@ export const App: React.FC<{ overrideClient?: DaemonClient }> = ({ overrideClien
           </div>
           <div style={{ marginTop: 4 }}>Meus dispositivos: {myDevicesCount}</div>
         </div>
+          </>
+        )}
       </aside>
 
       <div className="main-area">
@@ -421,6 +500,7 @@ export const App: React.FC<{ overrideClient?: DaemonClient }> = ({ overrideClien
           </span>
 
           <div className="topbar-actions">
+            {!isIFCloud && (
             <button
               type="button"
               className="cmd-trigger"
@@ -431,6 +511,7 @@ export const App: React.FC<{ overrideClient?: DaemonClient }> = ({ overrideClien
               <span>Comandos</span>
               <span className="kbd">Ctrl+K</span>
             </button>
+            )}
 
             <button
               type="button"
@@ -443,6 +524,12 @@ export const App: React.FC<{ overrideClient?: DaemonClient }> = ({ overrideClien
               <span>{snapshot.settings.gameMode ? 'Modo Jogo ativo' : 'Modo Jogo'}</span>
             </button>
 
+            {isIFCloud ? (
+              <span className="account-pill" title="Biblioteca pública de jogos ativa (sem login)">
+                <span className="dot ok" />
+                <span>{appName} • Sem Login</span>
+              </span>
+            ) : (
             <button
               type="button"
               className="account-pill"
@@ -455,11 +542,12 @@ export const App: React.FC<{ overrideClient?: DaemonClient }> = ({ overrideClien
                   : 'Conectar Google Drive'}
               </span>
             </button>
+            )}
           </div>
         </header>
 
         <main className={tab === 'graph' ? 'content-fullbleed' : 'content'}>
-          {updateInfo?.hasUpdate && tab !== 'graph' && (
+          {!isIFCloud && updateInfo?.hasUpdate && tab !== 'graph' && (
             <div className="card" style={{ borderColor: 'var(--primary)', marginBottom: 16 }}>
               <div className="row-inline" style={{ justifyContent: 'space-between', gap: 12 }}>
                 <div>
@@ -484,7 +572,7 @@ export const App: React.FC<{ overrideClient?: DaemonClient }> = ({ overrideClien
             </div>
           )}
 
-          {tab === 'folders' && (
+          {tab === 'folders' && !isIFCloud && (
             <FoldersPage
               client={client}
               snapshot={snapshot}
@@ -516,6 +604,7 @@ export const App: React.FC<{ overrideClient?: DaemonClient }> = ({ overrideClien
               <StreamPage
                 key="games"
                 mode="games"
+                isIFCloud={isIFCloud}
                 client={client}
                 snapshot={snapshot}
                 onRefreshSnapshot={refresh}
@@ -554,7 +643,18 @@ export const App: React.FC<{ overrideClient?: DaemonClient }> = ({ overrideClien
               <ActivityPage key={activityTab} snapshot={snapshot} initialTab={activityTab} />
             )}
 
-            {tab === 'settings' && (
+            {tab === 'emulators' && <EmulatorsPage client={client} />}
+
+            {tab === 'settings' && isIFCloud && (
+              <IFCloudSettingsPage
+                client={client}
+                snapshot={snapshot}
+                edition={edition}
+                onRefresh={refresh}
+              />
+            )}
+
+            {tab === 'settings' && !isIFCloud && (
               <SettingsPage
                 client={client}
                 snapshot={snapshot}
@@ -573,7 +673,7 @@ export const App: React.FC<{ overrideClient?: DaemonClient }> = ({ overrideClien
       </div>
 
       <Suspense fallback={null}>
-        {showPalette && (
+        {showPalette && !isIFCloud && (
           <CommandPalette
             client={client}
             snapshot={snapshot}

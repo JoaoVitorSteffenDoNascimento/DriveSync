@@ -46,6 +46,82 @@ if (process.platform === 'linux') {
   app.commandLine.appendSwitch('disable-dev-shm-usage');
 }
 
+// Edição IFCloud (kit pendrive plug & play focado em jogos): mesma UI leve do Linux
+// (apenas Jogos, Emuladores e Configurações), dados isolados e sem login Google Drive.
+const IS_IFCLOUD = (process.env.DRIVESYNC_EDITION || '').trim().toLowerCase() === 'ifcloud';
+const APP_DISPLAY_NAME =
+  (process.env.DRIVESYNC_APP_NAME || '').trim() || (IS_IFCLOUD ? 'IFCloud' : 'DriveSync');
+
+interface FirmwareCheck {
+  label: string;
+  ready: boolean;
+}
+
+function dirHasFiles(p: string): boolean {
+  try {
+    return fs.statSync(p).isDirectory() && fs.readdirSync(p).length > 0;
+  } catch {
+    return false;
+  }
+}
+
+function fileExists(p: string): boolean {
+  try {
+    return fs.statSync(p).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function anyReady(candidates: Array<{ path: string; kind: 'dir' | 'file' }>): boolean {
+  return candidates.some((c) => (c.kind === 'dir' ? dirHasFiles(c.path) : fileExists(c.path)));
+}
+
+function collectFirmwareStatus(): FirmwareCheck[] {
+  const home = os.homedir();
+  const installRoot = process.env.DRIVESYNC_DATA_DIR ? path.dirname(process.env.DRIVESYNC_DATA_DIR) : '';
+  const portableEmus = installRoot ? path.join(installRoot, 'emulators') : '';
+  const gamesRoot = process.env.IFCLOUD_GAMES_ROOT || '';
+  const portableRoots = [portableEmus, gamesRoot ? path.join(gamesRoot, 'Emuladores-Portateis') : ''].filter(Boolean);
+  const fromPortable = (...parts: string[]) =>
+    portableRoots.map((root) => ({ path: path.join(root, ...parts), kind: 'dir' as const }));
+
+  let ps2: Array<{ path: string; kind: 'dir' | 'file' }> = [];
+  let ps1: Array<{ path: string; kind: 'dir' | 'file' }> = [];
+  let ryu: Array<{ path: string; kind: 'dir' | 'file' }> = [];
+  let rpcs3: Array<{ path: string; kind: 'dir' | 'file' }> = [];
+
+  if (process.platform === 'win32') {
+    const docs = path.join(home, 'Documents');
+    const appData = process.env.APPDATA || path.join(home, 'AppData', 'Roaming');
+    ps2 = [{ path: path.join(docs, 'PCSX2', 'bios'), kind: 'dir' }, ...fromPortable('PCSX2', 'bios')];
+    ps1 = [{ path: path.join(docs, 'DuckStation', 'bios'), kind: 'dir' }, ...fromPortable('DuckStation', 'bios')];
+    ryu = [
+      { path: path.join(appData, 'Ryujinx', 'system', 'prod.keys'), kind: 'file' },
+      ...portableRoots.map((r) => ({ path: path.join(r, 'Ryujinx', 'portable', 'system', 'prod.keys'), kind: 'file' as const })),
+    ];
+    rpcs3 = [...fromPortable('RPCS3', 'dev_flash'), ...fromPortable('rpcs3', 'dev_flash')];
+  } else if (process.platform === 'darwin') {
+    const sup = path.join(home, 'Library', 'Application Support');
+    ps2 = [{ path: path.join(sup, 'PCSX2', 'bios'), kind: 'dir' }, ...fromPortable('PCSX2', 'bios')];
+    ps1 = [{ path: path.join(sup, 'DuckStation', 'bios'), kind: 'dir' }, ...fromPortable('DuckStation', 'bios')];
+    ryu = [{ path: path.join(sup, 'Ryujinx', 'system', 'prod.keys'), kind: 'file' }];
+    rpcs3 = [{ path: path.join(sup, 'rpcs3', 'dev_flash'), kind: 'dir' }];
+  } else {
+    ps2 = [{ path: path.join(home, '.config', 'PCSX2', 'bios'), kind: 'dir' }];
+    ps1 = [{ path: path.join(home, '.local', 'share', 'duckstation', 'bios'), kind: 'dir' }];
+    ryu = [{ path: path.join(home, '.config', 'Ryujinx', 'system', 'prod.keys'), kind: 'file' }];
+    rpcs3 = [{ path: path.join(home, '.config', 'rpcs3', 'dev_flash'), kind: 'dir' }];
+  }
+
+  return [
+    { label: 'PS2 (PCSX2 BIOS)', ready: anyReady(ps2) },
+    { label: 'PS1 (DuckStation BIOS)', ready: anyReady(ps1) },
+    { label: 'Switch (Ryujinx Keys)', ready: anyReady(ryu) },
+    { label: 'PS3 (RPCS3 Firmware)', ready: anyReady(rpcs3) },
+  ];
+}
+
 const RELEASE_API_URL =
   'https://api.github.com/repos/JoaoVitorSteffenDoNascimento/DriveSync/releases/latest';
 const RELEASES_PAGE_URL =
@@ -612,6 +688,10 @@ function createTrayIcon() {
 function resolveEngineLaunch(): { command: string; args: string[]; cwd?: string } {
   const binName = process.platform === 'win32' ? 'drivesyncd.exe' : 'drivesyncd';
   const commonArgs = ['--port', '0'];
+  const dataDirEnv = (process.env.DRIVESYNC_DATA_DIR || '').trim();
+  if (dataDirEnv) {
+    commonArgs.push('--data-dir', dataDirEnv);
+  }
 
   if (process.env.DRIVESYNC_ENGINE_BIN && fs.existsSync(process.env.DRIVESYNC_ENGINE_BIN)) {
     return { command: process.env.DRIVESYNC_ENGINE_BIN, args: commonArgs };
@@ -773,20 +853,26 @@ function openOrFocusMainWindow() {
 function setupTray() {
   if (tray) return;
   tray = new Tray(createTrayIcon());
-  tray.setToolTip('DriveSync — Sincronização ativa');
+  tray.setToolTip(
+    IS_IFCLOUD ? `${APP_DISPLAY_NAME} — Jogos Plug & Play` : `${APP_DISPLAY_NAME} — Sincronização ativa`,
+  );
   const menu = Menu.buildFromTemplate([
     {
-      label: 'Abrir DriveSync',
+      label: `Abrir ${APP_DISPLAY_NAME}`,
       click: () => {
         openOrFocusMainWindow();
       },
     },
-    {
-      label: 'Sincronizar Pastas Agora',
-      click: () => {
-        void triggerSyncAllFromTray();
-      },
-    },
+    ...(IS_IFCLOUD
+      ? []
+      : [
+          {
+            label: 'Sincronizar Pastas Agora',
+            click: () => {
+              void triggerSyncAllFromTray();
+            },
+          },
+        ]),
     { type: 'separator' },
     {
       label: 'Sair',
@@ -812,7 +898,7 @@ function createWindow() {
     height: 700,
     minWidth: 820,
     minHeight: 580,
-    title: 'DriveSync',
+    title: IS_IFCLOUD ? `${APP_DISPLAY_NAME} — Jogos` : APP_DISPLAY_NAME,
     icon: fs.existsSync(iconCandidate) ? iconCandidate : undefined,
     autoHideMenuBar: true,
     webPreferences: {
@@ -1035,9 +1121,54 @@ function registerIPC() {
   ipcMain.handle('app:uninstall', (_ev, options?: { purgeData?: boolean }) =>
     performDesktopUninstall(Boolean(options?.purgeData)),
   );
+
+  ipcMain.handle('app:edition-info', () => ({
+    edition: IS_IFCLOUD ? 'ifcloud' : 'drivesync',
+    appName: APP_DISPLAY_NAME,
+    gamesRoot: process.env.IFCLOUD_GAMES_ROOT || '',
+    dataDir: process.env.DRIVESYNC_DATA_DIR || '',
+    playerName: process.env.IFCLOUD_PLAYER_NAME || '',
+  }));
+
+  ipcMain.handle('ifcloud:firmware-status', () => collectFirmwareStatus());
+
+  // Abre um emulador detectado pelo motor (executável .exe, bundle .app ou binário local)
+  ipcMain.handle('app:launch-program', async (_ev, programPath: string) => {
+    const target = String(programPath || '').trim();
+    if (!target || !path.isAbsolute(target) || !fs.existsSync(target)) {
+      throw new Error('Programa não encontrado neste computador.');
+    }
+    if (process.platform === 'linux') {
+      const child = spawn(target, [], { detached: true, stdio: 'ignore', cwd: path.dirname(target) });
+      child.unref();
+      return { launched: true };
+    }
+    if (process.platform === 'win32' && /\.exe$/i.test(target)) {
+      const child = spawn(target, [], {
+        detached: true,
+        stdio: 'ignore',
+        cwd: path.dirname(target),
+        windowsHide: false,
+      });
+      child.unref();
+      return { launched: true };
+    }
+    const err = await shell.openPath(target);
+    if (err) throw new Error(err);
+    return { launched: true };
+  });
 }
 
-app.setName('DriveSync');
+app.setName(APP_DISPLAY_NAME);
+if (IS_IFCLOUD) {
+  // Isola o perfil Electron do IFCloud (não colide com um DriveSync instalado no mesmo PC)
+  const dataDirEnv = (process.env.DRIVESYNC_DATA_DIR || '').trim();
+  try {
+    app.setPath('userData', dataDirEnv ? path.join(dataDirEnv, 'ui') : path.join(app.getPath('appData'), 'IFCloud'));
+  } catch {
+    // mantém padrão
+  }
+}
 
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
   process.on(sig, () => {
@@ -1091,15 +1222,17 @@ if (!gotLock) {
       } else if (process.platform === 'darwin' && app.dock) {
         app.dock.hide();
       }
-      setTimeout(() => {
-        void checkDesktopUpdate(true).catch(() => {});
-      }, 5000);
-      updateCheckInterval = setInterval(() => {
-        void checkDesktopUpdate(true).catch(() => {});
-      }, 30 * 60 * 1000);
+      if (!IS_IFCLOUD) {
+        setTimeout(() => {
+          void checkDesktopUpdate(true).catch(() => {});
+        }, 5000);
+        updateCheckInterval = setInterval(() => {
+          void checkDesktopUpdate(true).catch(() => {});
+        }, 30 * 60 * 1000);
+      }
     } catch (err) {
       dialog.showErrorBox(
-        'Erro ao iniciar o DriveSync',
+        `Erro ao iniciar o ${APP_DISPLAY_NAME}`,
         err instanceof Error ? err.message : String(err),
       );
       app.quit();

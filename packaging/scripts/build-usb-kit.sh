@@ -209,10 +209,12 @@ if [[ -n "$WIN_PORTABLE_EXE" ]]; then
   copy_bin_if_exists "$WIN_PORTABLE_EXE" "$KIT_DIR/bin/windows/DriveSync-Portable-Windows-x64.exe" "bin/windows/DriveSync-Portable-Windows-x64.exe"
 fi
 
-WIN_SETUP_EXE="$(resolve_first_existing \
-  "$REPO_ROOT/apps/desktop/release/DriveSync-Setup-Windows-x64.exe" || true)"
-if [[ -n "$WIN_SETUP_EXE" ]]; then
-  copy_bin_if_exists "$WIN_SETUP_EXE" "$KIT_DIR/bin/windows/DriveSync-Setup-Windows-x64.exe" "bin/windows/DriveSync-Setup-Windows-x64.exe"
+if [[ "$EDITION_LOWER" != "ifcloud" ]]; then
+  WIN_SETUP_EXE="$(resolve_first_existing \
+    "$REPO_ROOT/apps/desktop/release/DriveSync-Setup-Windows-x64.exe" || true)"
+  if [[ -n "$WIN_SETUP_EXE" ]]; then
+    copy_bin_if_exists "$WIN_SETUP_EXE" "$KIT_DIR/bin/windows/DriveSync-Setup-Windows-x64.exe" "bin/windows/DriveSync-Setup-Windows-x64.exe"
+  fi
 fi
 
 if copy_bin_if_exists "$LINUX_ENGINE" "$KIT_DIR/bin/linux/drivesyncd" "bin/linux/drivesyncd"; then
@@ -358,6 +360,9 @@ if exist "%KIT_DIR%\\bin\\windows\\drivesyncd.exe" (
 if exist "%KIT_DIR%\\bin\\windows\\DriveSync-Portable-Windows-x64.exe" (
   copy /Y "%KIT_DIR%\\bin\\windows\\DriveSync-Portable-Windows-x64.exe" "%INSTALL_ROOT%\\IFCloud-Portable-Windows-x64.exe" >nul
 )
+if exist "%KIT_DIR%\\seed\\ifcloud-catalog.json.gz" (
+  copy /Y "%KIT_DIR%\\seed\\ifcloud-catalog.json.gz" "%INSTALL_ROOT%\\ifcloud-catalog.json.gz" >nul
+)
 
 echo [3/4] Copiando biblioteca seed via USB (sem sobrescrever saves existentes)...
 if exist "%KIT_DIR%\\seed\\Jogos\\Biblioteca" (
@@ -365,6 +370,10 @@ if exist "%KIT_DIR%\\seed\\Jogos\\Biblioteca" (
 )
 if exist "%KIT_DIR%\\seed\\Jogos\\Emuladores-Portateis" (
   robocopy "%KIT_DIR%\\seed\\Jogos\\Emuladores-Portateis" "%GAMES_ROOT%\\Emuladores-Portateis" /E /XO /NFL /NDL /NJH /NJS /NC /NS >nul
+  dir /b "%KIT_DIR%\\seed\\Jogos\\Emuladores-Portateis" 2>nul | findstr . >nul && (
+    if not exist "%INSTALL_ROOT%\\emulators" mkdir "%INSTALL_ROOT%\\emulators"
+    robocopy "%KIT_DIR%\\seed\\Jogos\\Emuladores-Portateis" "%INSTALL_ROOT%\\emulators" /E /XO /NFL /NDL /NJH /NJS /NC /NS >nul
+  )
 )
 if exist "%KIT_DIR%\\seed\\Jogos\\Freeware-OpenSource" (
   robocopy "%KIT_DIR%\\seed\\Jogos\\Freeware-OpenSource" "%GAMES_ROOT%\\Freeware-OpenSource" /E /XO /NFL /NDL /NJH /NJS /NC /NS >nul
@@ -380,12 +389,17 @@ echo [4/4] Criando iniciador local (%APP_BRAND%) e atalho na Area de Trabalho...
   echo set "DRIVESYNC_EDITION=%APP_EDITION%"
   echo set "DRIVESYNC_APP_NAME=%APP_BRAND%"
   echo set "DRIVESYNC_DATA_DIR=%DATA_DIR%"
+  echo set "DRIVESYNC_ENGINE_BIN=%BIN_DIR%\\drivesyncd.exe"
   echo set "IFCLOUD_PUBLIC_FOLDER_ID=%PUBLIC_FOLDER_ID%"
   echo set "IFCLOUD_GAMES_ROOT=%GAMES_ROOT%"
   echo set "IFCLOUD_PLAYER_NAME=%PLAYER_SAFE%"
-  echo start "" /B /D "%INSTALL_ROOT%" "%BIN_DIR%\\drivesyncd.exe" --data-dir "%DATA_DIR%" --port 0 --auto-token
+  echo set "IFCLOUD_CATALOG_PATH=%INSTALL_ROOT%\\ifcloud-catalog.json.gz"
+  echo set "GOMEMLIMIT=96MiB"
+  echo set "GOGC=30"
   echo if exist "%INSTALL_ROOT%\\IFCloud-Portable-Windows-x64.exe" ^(
   echo   start "" /D "%INSTALL_ROOT%" "%INSTALL_ROOT%\\IFCloud-Portable-Windows-x64.exe"
+  echo ^) else ^(
+  echo   start "" /B /D "%INSTALL_ROOT%" "%BIN_DIR%\\drivesyncd.exe" --data-dir "%DATA_DIR%" --port 0 --auto-token
   echo ^)
 ) > "%INSTALL_ROOT%\\iniciar-%APP_BRAND%.bat"
 
@@ -811,18 +825,30 @@ INSTALL_BIN="$INSTALL_DIR/$APP_SLUG"
 
 RAW_ARCH="$(uname -m)"
 MAC_ENGINE_SRC="$KIT_DIR/bin/macos/drivesyncd"
+MAC_APP_ZIP=""
 case "$RAW_ARCH" in
   arm64|aarch64)
     [[ -f "$KIT_DIR/bin/macos/drivesyncd-arm64" ]] && MAC_ENGINE_SRC="$KIT_DIR/bin/macos/drivesyncd-arm64"
+    if [[ -f "$KIT_DIR/bin/macos/DriveSync-macOS-arm64.zip" ]]; then
+      MAC_APP_ZIP="$KIT_DIR/bin/macos/DriveSync-macOS-arm64.zip"
+    elif [[ -f "$KIT_DIR/bin/macos/DriveSync-macOS-x64.zip" ]]; then
+      MAC_APP_ZIP="$KIT_DIR/bin/macos/DriveSync-macOS-x64.zip"
+    fi
     ;;
   x86_64|amd64)
     [[ -f "$KIT_DIR/bin/macos/drivesyncd-x64" ]] && MAC_ENGINE_SRC="$KIT_DIR/bin/macos/drivesyncd-x64"
+    if [[ -f "$KIT_DIR/bin/macos/DriveSync-macOS-x64.zip" ]]; then
+      MAC_APP_ZIP="$KIT_DIR/bin/macos/DriveSync-macOS-x64.zip"
+    elif [[ -f "$KIT_DIR/bin/macos/DriveSync-macOS-arm64.zip" ]]; then
+      MAC_APP_ZIP="$KIT_DIR/bin/macos/DriveSync-macOS-arm64.zip"
+    fi
     ;;
 esac
 
 echo "[1/4] Preparando pastas locais em $INSTALL_DIR..."
 mkdir -p \
   "$INSTALL_DIR/bin" \
+  "$INSTALL_DIR/app" \
   "$INSTALL_DIR/build" \
   "$DATA_DIR" \
   "$GAMES_ROOT/Biblioteca" \
@@ -837,6 +863,29 @@ if [[ -f "$MAC_ENGINE_SRC" ]]; then
 fi
 if [[ -f "$KIT_DIR/bin/macos/icon.png" ]]; then
   cp -f "$KIT_DIR/bin/macos/icon.png" "$INSTALL_DIR/build/icon.png"
+fi
+if [[ -f "$KIT_DIR/seed/ifcloud-catalog.json.gz" ]]; then
+  cp -f "$KIT_DIR/seed/ifcloud-catalog.json.gz" "$INSTALL_DIR/ifcloud-catalog.json.gz"
+fi
+
+APP_EXEC=""
+if [[ -n "$MAC_APP_ZIP" && -f "$MAC_APP_ZIP" ]]; then
+  echo "  Extraindo interface desktop ($APP_BRAND) para $INSTALL_DIR/app..."
+  rm -rf "$INSTALL_DIR/app"
+  mkdir -p "$INSTALL_DIR/app"
+  if command -v ditto >/dev/null 2>&1; then
+    ditto -xk "$MAC_APP_ZIP" "$INSTALL_DIR/app"
+  elif command -v unzip >/dev/null 2>&1; then
+    unzip -oq "$MAC_APP_ZIP" -d "$INSTALL_DIR/app"
+  fi
+  if command -v xattr >/dev/null 2>&1; then
+    xattr -dr com.apple.quarantine "$INSTALL_DIR/app" 2>/dev/null || true
+  fi
+  if [[ -x "$INSTALL_DIR/app/DriveSync.app/Contents/MacOS/DriveSync" ]]; then
+    APP_EXEC="$INSTALL_DIR/app/DriveSync.app/Contents/MacOS/DriveSync"
+  else
+    APP_EXEC="$(find "$INSTALL_DIR/app" -maxdepth 4 -type f -path "*.app/Contents/MacOS/*" 2>/dev/null | head -n1 || true)"
+  fi
 fi
 
 echo "[3/4] Copiando seed de jogos via USB sem sobrescrever saves locais..."
@@ -874,19 +923,64 @@ cat > "$INSTALL_BIN" <<LAUNCHER_EOF
 set -euo pipefail
 export DRIVESYNC_EDITION="$APP_EDITION"
 export DRIVESYNC_APP_NAME="$APP_BRAND"
-export DRIVESYNC_DATA_DIR="$DATA_DIR"
-export IFCLOUD_PUBLIC_FOLDER_ID="$PUBLIC_FOLDER_ID"
-export IFCLOUD_GAMES_ROOT="$GAMES_ROOT"
-export IFCLOUD_PLAYER_NAME="$PLAYER_SAFE"
+export DRIVESYNC_DATA_DIR="\${DRIVESYNC_DATA_DIR:-$DATA_DIR}"
+export DRIVESYNC_ENGINE_BIN="$ENGINE_DEST"
+export IFCLOUD_PUBLIC_FOLDER_ID="\${IFCLOUD_PUBLIC_FOLDER_ID:-$PUBLIC_FOLDER_ID}"
+export IFCLOUD_GAMES_ROOT="\${IFCLOUD_GAMES_ROOT:-$GAMES_ROOT}"
+export IFCLOUD_PLAYER_NAME="\${IFCLOUD_PLAYER_NAME:-$PLAYER_SAFE}"
+export IFCLOUD_CATALOG_PATH="\${IFCLOUD_CATALOG_PATH:-$INSTALL_DIR/ifcloud-catalog.json.gz}"
 export GOMEMLIMIT="\${GOMEMLIMIT:-96MiB}"
 export GOGC="\${GOGC:-30}"
-exec "$ENGINE_DEST" --data-dir "$DATA_DIR" --port 0 --auto-token
+if [[ "\${1:-}" != "--daemon" && -n "$APP_EXEC" && -x "$APP_EXEC" ]]; then
+  exec "$APP_EXEC" "\$@"
+fi
+exec "$ENGINE_DEST" --data-dir "\$DRIVESYNC_DATA_DIR" --port 0 --auto-token
 LAUNCHER_EOF
 chmod +x "$INSTALL_BIN"
+
+APP_WRAPPER="$INSTALL_DIR/$APP_BRAND.app"
+mkdir -p "$APP_WRAPPER/Contents/MacOS" "$APP_WRAPPER/Contents/Resources"
+cat > "$APP_WRAPPER/Contents/Info.plist" <<PLIST_EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleExecutable</key>
+  <string>$APP_BRAND</string>
+  <key>CFBundleIdentifier</key>
+  <string>com.drivesync.$APP_SLUG</string>
+  <key>CFBundleName</key>
+  <string>$APP_BRAND</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>1.0</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>11.0</string>
+</dict>
+</plist>
+PLIST_EOF
+cat > "$APP_WRAPPER/Contents/MacOS/$APP_BRAND" <<WRAP_EOF
+#!/usr/bin/env bash
+exec "$INSTALL_BIN" "\$@"
+WRAP_EOF
+chmod +x "$APP_WRAPPER/Contents/MacOS/$APP_BRAND"
+
+for shortcut_dir in "$HOME/Desktop" "$HOME/Applications"; do
+  if [[ -d "$shortcut_dir" && -w "$shortcut_dir" ]]; then
+    rm -rf "$shortcut_dir/$APP_BRAND.app" 2>/dev/null || true
+    cp -R "$APP_WRAPPER" "$shortcut_dir/$APP_BRAND.app" 2>/dev/null || true
+  fi
+done
+
+if [[ "${IFCLOUD_NO_AUTOSTART:-0}" != "1" ]]; then
+  nohup "$INSTALL_BIN" </dev/null >/dev/null 2>&1 &
+fi
 
 echo
 echo "Instalação local do $APP_BRAND no macOS concluída! Você já pode ejetar o pendrive."
 echo "  Pasta local:    $INSTALL_DIR"
+echo "  Aplicativo:     $APP_WRAPPER"
 echo "  Executável:     $INSTALL_BIN"
 echo "  Biblioteca:     $GAMES_ROOT/Biblioteca"
 echo "  Saves isolados: $GAMES_ROOT/Saves/$PLAYER_SAFE"
@@ -903,6 +997,10 @@ Como instalar em qualquer PC sem permissão de administrador/root/sudo:
   - Linux x86_64:  execute "bash instalar-neste-pc.sh"
   - macOS:         execute "bash instalar-neste-mac.sh"
 
+Nos 3 sistemas (Windows, Linux e macOS), o $APP_BRAND abre a mesma
+interface simplificada focada apenas em Jogos, Emuladores e Configurações,
+sem exigir login no Google Drive.
+
 O que o $APP_BRAND faz automaticamente:
   1. Detecta um disco LOCAL físico que NÃO seja rede e instala FORA da pasta
      do usuário (ideal para PCs de laboratório/escola com home em rede).
@@ -913,9 +1011,9 @@ O que o $APP_BRAND faz automaticamente:
   5. Roda 100% do disco local, liberando o pendrive imediatamente após a instalação.
 
 Estrutura do Kit:
-  - bin/windows/                 -> Motor drivesyncd.exe e app portátil
+  - bin/windows/                 -> Motor drivesyncd.exe e app portátil ($APP_BRAND)
   - bin/linux/                   -> Motor drivesyncd (estático), bandeja e UI nativa GTK3 ($APP_BRAND)
-  - bin/macos/                   -> Motor drivesyncd (Apple Silicon e Intel)
+  - bin/macos/                   -> Motor drivesyncd e app portátil ($APP_BRAND) (Apple Silicon e Intel)
   - seed/Jogos/Biblioteca/       -> Jogos offline prontos para cópia rápida
   - seed/Jogos/Saves/            -> Saves isolados por jogador
   - seed/Jogos/Emuladores-Portateis/ -> Emuladores portáteis

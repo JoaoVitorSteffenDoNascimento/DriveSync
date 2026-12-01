@@ -56,6 +56,7 @@ interface StreamPageProps {
   snapshot: DaemonSnapshot;
   onRefreshSnapshot: () => Promise<void>;
   mode?: 'games' | 'stream';
+  isIFCloud?: boolean;
 }
 
 function polishDisplayTitle(raw: string): string {
@@ -173,6 +174,7 @@ export const StreamPage: React.FC<StreamPageProps> = ({
   snapshot,
   onRefreshSnapshot,
   mode = 'games',
+  isIFCloud = false,
 }) => {
   const isGamesMode = mode === 'games';
   const [activeTab, setActiveTab] = useState<StreamSectionTab>('streaming');
@@ -837,7 +839,7 @@ export const StreamPage: React.FC<StreamPageProps> = ({
           </p>
         </div>
         <div className="row-inline">
-          {isGamesMode && (
+          {isGamesMode && !isIFCloud && (
             <button
               type="button"
               className="btn btn-sm"
@@ -848,10 +850,12 @@ export const StreamPage: React.FC<StreamPageProps> = ({
               <Link2 size={14} /> Compartilhar biblioteca
             </button>
           )}
-          <span className={`badge ${status?.running ? 'badge-ok' : 'badge-muted'}`}>
-            <Radio size={13} />
-            {status?.running ? `Ativo :${status.port}` : 'Servidor parado'}
-          </span>
+          {!isIFCloud && (
+            <span className={`badge ${status?.running ? 'badge-ok' : 'badge-muted'}`}>
+              <Radio size={13} />
+              {status?.running ? `Ativo :${status.port}` : 'Servidor parado'}
+            </span>
+          )}
           <button
             type="button"
             className="btn btn-sm"
@@ -882,7 +886,7 @@ export const StreamPage: React.FC<StreamPageProps> = ({
           className={`subtab-btn ${activeTab === 'streaming' ? 'active' : ''}`}
           onClick={() => setActiveTab('streaming')}
         >
-          <Radio size={15} /> Streaming & Emuladores
+          <Radio size={15} /> {isIFCloud ? 'Biblioteca de Jogos' : 'Streaming & Emuladores'}
         </button>
         <button
           type="button"
@@ -1292,6 +1296,7 @@ export const StreamPage: React.FC<StreamPageProps> = ({
           </div>
 
           {/* 2. Configurações avançadas recolhidas por padrão (Servidor LAN, WebDAV, Cache e Emuladores) */}
+          {!isIFCloud && (
           <details className="card">
             <summary
               style={{
@@ -1578,6 +1583,7 @@ export const StreamPage: React.FC<StreamPageProps> = ({
               </div>
             </div>
           </details>
+          )}
         </>
       ) : (
         /* Aba Gamer Live, Saves & Pendrive */

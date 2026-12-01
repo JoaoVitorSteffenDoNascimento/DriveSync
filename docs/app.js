@@ -1356,7 +1356,7 @@ function applyDetectedOS(os, resolvedAssets = {}) {
   const resolved = resolvedAssets[primaryKey];
   const url = resolved?.url || `${LATEST_DOWNLOAD_BASE}/${cfg.filename}`;
   const filename = resolved?.filename || cfg.filename;
-  const tag = resolvedAssets._tag || 'v0.8.0';
+  const tag = resolvedAssets._tag || 'v0.8.1';
 
   const heroBtn = document.getElementById('hero-download-btn');
   const heroLabel = document.getElementById('hero-download-label');
@@ -1452,7 +1452,7 @@ async function resolveLatestRelease() {
 
   if (!release || !Array.isArray(release.assets)) return;
 
-  const tag = release.tag_name || 'v0.8.0';
+  const tag = release.tag_name || 'v0.8.1';
   document.querySelectorAll('[data-release-tag]').forEach((el) => {
     el.textContent = tag;
   });

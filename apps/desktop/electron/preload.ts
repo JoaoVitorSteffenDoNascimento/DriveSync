@@ -21,6 +21,17 @@ export interface DesktopBridge {
   installUpdate: (downloadUrl?: string) => Promise<{ started: boolean; mode: string; detail: string }>;
   onUpdateAvailable: (listener: (info: AppUpdateCheckResult) => void) => () => void;
   uninstallApp: (options?: { purgeData?: boolean }) => Promise<{ started: boolean; detail: string }>;
+  getEditionInfo?: () => Promise<EditionInfo>;
+  getFirmwareStatus?: () => Promise<Array<{ label: string; ready: boolean }>>;
+  launchProgram?: (programPath: string) => Promise<{ launched: boolean }>;
+}
+
+export interface EditionInfo {
+  edition: 'ifcloud' | 'drivesync' | string;
+  appName: string;
+  gamesRoot: string;
+  dataDir: string;
+  playerName: string;
 }
 
 const bridge: DesktopBridge = {
@@ -47,6 +58,9 @@ const bridge: DesktopBridge = {
     return () => ipcRenderer.removeListener('app:update-available', handler);
   },
   uninstallApp: (options) => ipcRenderer.invoke('app:uninstall', options),
+  getEditionInfo: () => ipcRenderer.invoke('app:edition-info'),
+  getFirmwareStatus: () => ipcRenderer.invoke('ifcloud:firmware-status'),
+  launchProgram: (programPath: string) => ipcRenderer.invoke('app:launch-program', programPath),
 };
 
 contextBridge.exposeInMainWorld('driveSyncDesktop', bridge);

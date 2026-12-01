@@ -112,7 +112,7 @@ jobs:
 
   build-macos:
     name: macOS Installers (.dmg & .zip — Apple Silicon + Intel)
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -187,14 +187,35 @@ jobs:
           go-version: '1.24'
 
       - name: Build IFCloud Plug & Play USB Kit (.zip)
+        env:
+          DRIVESYNC_GOOGLE_CLIENT_ID: ${{ secrets.DRIVESYNC_GOOGLE_CLIENT_ID }}
+          DRIVESYNC_GOOGLE_CLIENT_SECRET: ${{ secrets.DRIVESYNC_GOOGLE_CLIENT_SECRET }}
         run: |
           bash packaging/scripts/build-engine.sh all
+          mkdir -p apps/desktop/release
+          for f in DriveSync-Portable-Windows-x64.exe DriveSync-macOS-arm64.zip DriveSync-macOS-x64.zip; do
+            found="$(find dist-release -type f -name "$f" | head -n1 || true)"
+            if [[ -n "$found" ]]; then
+              cp -v "$found" "apps/desktop/release/$f"
+            fi
+          done
+          if [[ ! -x apps/native-linux/bin/drivesync-tray ]]; then
+            sudo apt-get update || true
+            sudo apt-get install -y libgtk-3-dev libayatana-appindicator3-dev || sudo apt-get install -y libgtk-3-dev libappindicator3-dev || true
+            mkdir -p apps/native-linux/bin
+            if pkg-config --exists gtk+-3.0 ayatana-appindicator3-0.1 2>/dev/null; then
+              gcc -O2 -Wall -Wextra apps/native-linux/tray.c -o apps/native-linux/bin/drivesync-tray $(pkg-config --cflags --libs gtk+-3.0 ayatana-appindicator3-0.1) || true
+            elif pkg-config --exists gtk+-3.0 appindicator3-0.1 2>/dev/null; then
+              gcc -O2 -Wall -Wextra apps/native-linux/tray.c -o apps/native-linux/bin/drivesync-tray $(pkg-config --cflags --libs gtk+-3.0 appindicator3-0.1) || true
+            fi
+          fi
           mkdir -p /tmp/ifcloud-usb-stage
           bash packaging/scripts/build-usb-kit.sh --no-build --edition ifcloud /tmp/ifcloud-usb-stage
           (
             cd /tmp/ifcloud-usb-stage
             zip -r "$GITHUB_WORKSPACE/IFCloud-USB-Kit.zip" IFCloud-USB-Kit
           )
+          unzip -l "$GITHUB_WORKSPACE/IFCloud-USB-Kit.zip"
 
       - name: Flatten release assets
         run: |

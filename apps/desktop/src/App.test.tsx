@@ -1281,4 +1281,98 @@ describe('App UI DriveSync', () => {
       container.remove();
     }
   });
+
+  it('renderiza modo IFCloud simplificado (Jogos, Emuladores e Configurações) sem login e sem atualização', async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const mockClient = createMockClient(sampleSnapshot);
+    const checkForUpdates = vi.fn();
+    const launchProgram = vi.fn().mockResolvedValue({ launched: true });
+    const prevBridge = window.driveSyncDesktop;
+
+    window.driveSyncDesktop = {
+      getDaemonConnection: vi.fn(),
+      selectLocalFolder: vi.fn(),
+      selectFilesToAdd: vi.fn(),
+      selectFoldersToAdd: vi.fn(),
+      getDroppedFilePaths: vi.fn(() => []),
+      openExternalUrl: vi.fn(),
+      openPathInExplorer: vi.fn(),
+      setAutoStart: vi.fn(),
+      getPlatformInfo: () => ({ platform: 'win32', arch: 'x64' }),
+      checkForUpdates,
+      installUpdate: vi.fn(),
+      onUpdateAvailable: () => () => {},
+      uninstallApp: vi.fn(),
+      getEditionInfo: vi.fn().mockResolvedValue({
+        edition: 'ifcloud',
+        appName: 'IFCloud',
+        gamesRoot: '/local/Jogos',
+        dataDir: '/local/data',
+        playerName: 'jogador',
+      }),
+      getFirmwareStatus: vi.fn().mockResolvedValue([
+        { label: 'PS2 (PCSX2 BIOS)', ready: true },
+        { label: 'PS1 (DuckStation BIOS)', ready: false },
+        { label: 'Switch (Ryujinx Keys)', ready: true },
+        { label: 'PS3 (RPCS3 Firmware)', ready: false },
+      ]),
+      launchProgram,
+    };
+
+    try {
+      await act(async () => {
+        root.render(<App overrideClient={mockClient} />);
+      });
+      await waitForText(container, 'IFCloud • Sem Login');
+      await waitForText(container, 'Biblioteca de Jogos');
+
+      const navButtons = Array.from(container.querySelectorAll<HTMLButtonElement>('aside .nav-btn')).map(
+        (b) => b.textContent?.trim(),
+      );
+      expect(navButtons).toEqual(['Jogos', 'Emuladores', 'Configurações']);
+      expect(container.textContent).not.toContain('Grafo & Branches');
+      expect(container.textContent).not.toContain('Ferramentas');
+      expect(container.textContent).not.toContain('Serviços');
+      expect(container.textContent).not.toContain('Meus Dispositivos');
+      expect(container.textContent).not.toContain('Comandos');
+      expect(container.textContent).not.toContain('Conectar Google Drive');
+      expect(container.textContent).not.toContain('Compartilhar biblioteca');
+      expect(container.textContent).not.toContain('Configurações avançadas — Servidor LAN');
+      expect(checkForUpdates).not.toHaveBeenCalled();
+
+      const emusBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('aside .nav-btn')).find(
+        (b) => b.textContent?.trim() === 'Emuladores',
+      );
+      expect(emusBtn).toBeDefined();
+      await act(async () => {
+        emusBtn!.click();
+      });
+      await waitForText(container, 'Emuladores & BIOS');
+      expect(container.textContent).toContain('PS2 (PCSX2 BIOS)');
+      expect(container.textContent).toContain('Switch (Ryujinx Keys)');
+
+      const settingsBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('aside .nav-btn')).find(
+        (b) => b.textContent?.trim() === 'Configurações',
+      );
+      expect(settingsBtn).toBeDefined();
+      await act(async () => {
+        settingsBtn!.click();
+      });
+      await waitForText(container, 'Configurações do IFCloud');
+      expect(container.textContent).toContain('/local/Jogos');
+    } finally {
+      if (prevBridge) {
+        window.driveSyncDesktop = prevBridge;
+      } else {
+        delete window.driveSyncDesktop;
+      }
+      await act(async () => {
+        root.unmount();
+      });
+      container.remove();
+    }
+  });
 });

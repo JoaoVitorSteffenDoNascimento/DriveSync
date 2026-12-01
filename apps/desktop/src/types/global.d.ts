@@ -20,6 +20,17 @@ export interface DesktopBridge {
   installUpdate: (downloadUrl?: string) => Promise<{ started: boolean; mode: string; detail: string }>;
   onUpdateAvailable: (listener: (info: AppUpdateCheckResult) => void) => () => void;
   uninstallApp: (options?: { purgeData?: boolean }) => Promise<{ started: boolean; detail: string }>;
+  getEditionInfo?: () => Promise<EditionInfo>;
+  getFirmwareStatus?: () => Promise<Array<{ label: string; ready: boolean }>>;
+  launchProgram?: (programPath: string) => Promise<{ launched: boolean }>;
+}
+
+export interface EditionInfo {
+  edition: 'ifcloud' | 'drivesync' | string;
+  appName: string;
+  gamesRoot: string;
+  dataDir: string;
+  playerName: string;
 }
 
 declare global {
